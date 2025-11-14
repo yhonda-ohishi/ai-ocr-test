@@ -1,6 +1,6 @@
 // Service Worker for AI OCR Processor PWA
 
-const CACHE_NAME = 'ai-ocr-v6';
+const CACHE_NAME = 'ai-ocr-v7';
 const STATIC_CACHE_URLS = [
   '/',
   '/index.html',
@@ -125,7 +125,7 @@ self.addEventListener('push', (event) => {
       badge: notificationData.icon,
       data: notificationData.data,
       vibrate: [200, 100, 200],
-      tag: notificationData.data.jobId || 'default',
+      tag: `${notificationData.data.jobId || 'default'}-${Date.now()}`,
       requireInteraction: notificationData.data.action === 'error',
       silent: false,
     })

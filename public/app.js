@@ -1017,7 +1017,7 @@ class App {
           icon: '/icon.svg',
           badge: '/icon.svg',
           vibrate: [200, 100, 200],
-          tag: 'test-notification',
+          tag: `test-notification-${Date.now()}`,
           requireInteraction: false,
           silent: false,
           data: {

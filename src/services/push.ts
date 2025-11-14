@@ -1,4 +1,6 @@
 // Web Push Notification Service with full VAPID and encryption support
+import { buildPushPayload } from '@block65/webcrypto-web-push';
+import type { PushSubscription as LibPushSubscription } from '@block65/webcrypto-web-push';
 
 export interface PushSubscription {
   endpoint: string;
@@ -83,12 +85,12 @@ export class PushService {
   /**
    * Send push notification to user
    */
-  async sendToUser(userId: string, payload: PushPayload): Promise<void> {
+  async sendToUser(userId: string, title: string, body: string): Promise<void> {
     const subscriptions = await this.getUserSubscriptions(userId);
     console.log(`[PushService] Sending to ${subscriptions.length} subscriptions for user ${userId}`);
 
     await Promise.all(
-      subscriptions.map((subscription) => this.sendNotification(subscription, payload))
+      subscriptions.map((subscription) => this.sendNotification(subscription, title, body))
     );
 
     console.log(`[PushService] Finished sending to all subscriptions`);
@@ -149,28 +151,40 @@ export class PushService {
   /**
    * Send push notification to a specific subscription
    */
-  async sendNotification(subscription: PushSubscription, payload: PushPayload): Promise<void> {
+  async sendNotification(subscription: PushSubscription, title: string, body: string): Promise<void> {
     console.log(`[PushService] Sending to endpoint: ${subscription.endpoint.substring(0, 50)}...`);
     try {
-      // Create VAPID headers with proper JWT signing
-      const vapidHeaders = await this.createVapidHeaders(subscription.endpoint);
+      // Convert subscription to library format
+      const libSubscription: LibPushSubscription = {
+        endpoint: subscription.endpoint,
+        expirationTime: null,
+        keys: {
+          auth: subscription.keys.auth,
+          p256dh: subscription.keys.p256dh,
+        },
+      };
 
-      // Encrypt payload using Web Push encryption standard
-      const encryptedPayload = await this.encryptPayload(
-        subscription,
-        JSON.stringify(payload)
+      // Build push payload with encryption using library
+      const pushPayload = await buildPushPayload(
+        {
+          data: { title, body },
+          options: { ttl: 86400 },
+        },
+        libSubscription,
+        {
+          subject: 'mailto:your-email@example.com',
+          publicKey: this.vapidPublicKey,
+          privateKey: this.vapidPrivateKey,
+        }
       );
+
+      console.log(`[PushService] Sending encrypted push with library`);
 
       // Send push notification
       const response = await fetch(subscription.endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Encoding': 'aes128gcm',
-          'Content-Length': encryptedPayload.byteLength.toString(),
-          TTL: '86400',
-          ...vapidHeaders,
-        },
-        body: encryptedPayload,
+        method: pushPayload.method,
+        headers: pushPayload.headers,
+        body: pushPayload.body,
       });
 
       console.log(`[PushService] Push response status: ${response.status} ${response.statusText}`);
@@ -180,7 +194,6 @@ export class PushService {
         if (response.status === 404 || response.status === 410) {
           console.log(`Removing invalid subscription: ${subscription.endpoint}`);
           await this.unsubscribe(subscription.endpoint);
-          // Don't throw error for expired subscriptions - just log and continue
           return;
         }
         const errorText = await response.text();
@@ -505,37 +518,41 @@ export class PushService {
   }
 
   /**
-   * Create info string for HKDF
+   * Create info string for HKDF (RFC 8291)
    */
   private createInfo(type: string, clientPublicKey: ArrayBuffer, serverPublicKey: Uint8Array): Uint8Array {
     const encoder = new TextEncoder();
     const typeBuffer = encoder.encode(`Content-Encoding: ${type}\0`);
+    const contextBuffer = encoder.encode('P-256');
 
-    const info = new Uint8Array(
-      typeBuffer.length +
-      5 + // "P-256" (5 bytes)
-      2 + clientPublicKey.byteLength +
-      2 + serverPublicKey.length
-    );
+    // Calculate total length
+    const totalLength =
+      typeBuffer.length + // "Content-Encoding: {type}\0"
+      1 + contextBuffer.length + // length prefix (1 byte) + "P-256"
+      2 + clientPublicKey.byteLength + // length prefix (2 bytes) + client public key
+      2 + serverPublicKey.length; // length prefix (2 bytes) + server public key
 
+    const info = new Uint8Array(totalLength);
     let offset = 0;
 
-    // Type
+    // Type string
     info.set(typeBuffer, offset);
     offset += typeBuffer.length;
 
-    // "P-256" length prefix
-    info.set(encoder.encode('P-256'), offset);
-    offset += 5;
+    // Context: length prefix (1 byte) + "P-256"
+    info[offset] = contextBuffer.length;
+    offset += 1;
+    info.set(contextBuffer, offset);
+    offset += contextBuffer.length;
 
-    // Client public key with length prefix
+    // Client public key: length prefix (2 bytes big-endian) + key
     info[offset] = (clientPublicKey.byteLength >> 8) & 0xff;
     info[offset + 1] = clientPublicKey.byteLength & 0xff;
     offset += 2;
     info.set(new Uint8Array(clientPublicKey), offset);
     offset += clientPublicKey.byteLength;
 
-    // Server public key with length prefix
+    // Server public key: length prefix (2 bytes big-endian) + key
     info[offset] = (serverPublicKey.length >> 8) & 0xff;
     info[offset + 1] = serverPublicKey.length & 0xff;
     offset += 2;
@@ -575,16 +592,11 @@ export class PushService {
    * Send job started notification
    */
   async notifyJobStarted(userId: string, jobId: string, filesCount: number): Promise<void> {
-    await this.sendToUser(userId, {
-      title: '処理を開始しました',
-      body: `${filesCount}ファイルの処理を開始しました`,
-      icon: '/icon.svg',
-      data: {
-        jobId,
-        url: `/jobs/${jobId}`,
-        action: 'job_start',
-      },
-    });
+    await this.sendToUser(
+      userId,
+      '処理を開始しました',
+      `${filesCount}ファイルの処理を開始しました`
+    );
   }
 
   /**
@@ -597,18 +609,13 @@ export class PushService {
     total: number,
     currentFile?: string
   ): Promise<void> {
-    await this.sendToUser(userId, {
-      title: '処理中',
-      body: currentFile
+    await this.sendToUser(
+      userId,
+      '処理中',
+      currentFile
         ? `${processed}/${total} ${currentFile}を処理中...`
-        : `${processed}/${total} ファイルの処理が完了`,
-      icon: '/icon.svg',
-      data: {
-        jobId,
-        url: `/jobs/${jobId}`,
-        action: 'progress',
-      },
-    });
+        : `${processed}/${total} ファイルの処理が完了`
+    );
   }
 
   /**
@@ -621,33 +628,19 @@ export class PushService {
     errorCount: number
   ): Promise<void> {
     const hasErrors = errorCount > 0;
-    await this.sendToUser(userId, {
-      title: hasErrors ? '処理が完了しました（一部エラー）' : 'すべての処理が完了しました',
-      body: hasErrors
+    await this.sendToUser(
+      userId,
+      hasErrors ? '処理が完了しました（一部エラー）' : 'すべての処理が完了しました',
+      hasErrors
         ? `成功: ${successCount}件、エラー: ${errorCount}件`
-        : `${successCount}件のファイルを処理しました`,
-      icon: '/icon.svg',
-      data: {
-        jobId,
-        url: `/jobs/${jobId}`,
-        action: 'complete',
-      },
-    });
+        : `${successCount}件のファイルを処理しました`
+    );
   }
 
   /**
    * Send job error notification
    */
   async notifyJobError(userId: string, jobId: string, error: string): Promise<void> {
-    await this.sendToUser(userId, {
-      title: 'エラーが発生しました',
-      body: error,
-      icon: '/icon.svg',
-      data: {
-        jobId,
-        url: `/jobs/${jobId}`,
-        action: 'error',
-      },
-    });
+    await this.sendToUser(userId, 'エラーが発生しました', error);
   }
 }

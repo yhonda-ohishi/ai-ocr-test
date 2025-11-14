@@ -104,16 +104,12 @@ push.post('/test', async (c) => {
     }
 
     const pushService = new PushService(c.env.DB, vapidPublicKey, vapidPrivateKey);
-    await pushService.sendToUser(userId, {
-      title: title || 'テスト通知',
-      body: message || 'これはテスト通知です',
-      icon: '/icon.svg',
-      data: {
-        action: 'test',
-      },
-    });
 
-    return c.json({ success: true });
+    // Test with NO encryption (working version)
+    console.log('[API] Sending push WITHOUT encryption');
+    await pushService.sendToUserNoEncryption(userId);
+
+    return c.json({ success: true, mode: 'no-encryption' });
   } catch (error) {
     console.error('Error sending test notification:', error);
     return c.json({ error: 'Failed to send test notification' }, 500);

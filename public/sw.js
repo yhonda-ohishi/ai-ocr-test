@@ -154,7 +154,12 @@ self.addEventListener('fetch', (event) => {
 
 // Push notification event
 self.addEventListener('push', (event) => {
+  console.log('[SW] ===== PUSH EVENT RECEIVED =====');
   console.log('[SW] Push received:', event);
+  console.log('[SW] Has data:', !!event.data);
+  if (event.data) {
+    console.log('[SW] Data text:', event.data.text());
+  }
 
   let notificationData = {
     title: 'AI OCR Processor',

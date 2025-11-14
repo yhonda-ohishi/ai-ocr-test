@@ -85,16 +85,72 @@ export class PushService {
    */
   async sendToUser(userId: string, payload: PushPayload): Promise<void> {
     const subscriptions = await this.getUserSubscriptions(userId);
+    console.log(`[PushService] Sending to ${subscriptions.length} subscriptions for user ${userId}`);
 
     await Promise.all(
       subscriptions.map((subscription) => this.sendNotification(subscription, payload))
     );
+
+    console.log(`[PushService] Finished sending to all subscriptions`);
+  }
+
+  /**
+   * Send push notification to user without encryption (for testing)
+   */
+  async sendToUserNoEncryption(userId: string): Promise<void> {
+    const subscriptions = await this.getUserSubscriptions(userId);
+    console.log(`[PushService] Sending NO-ENCRYPTION test to ${subscriptions.length} subscriptions for user ${userId}`);
+
+    await Promise.all(
+      subscriptions.map((subscription) => this.sendNotificationNoEncryption(subscription))
+    );
+
+    console.log(`[PushService] Finished sending to all subscriptions`);
+  }
+
+  /**
+   * Send push notification without encryption (for testing)
+   */
+  async sendNotificationNoEncryption(subscription: PushSubscription): Promise<void> {
+    console.log(`[PushService] Sending NO-ENCRYPTION test to endpoint: ${subscription.endpoint.substring(0, 50)}...`);
+    try {
+      // Create VAPID headers with proper JWT signing
+      const vapidHeaders = await this.createVapidHeaders(subscription.endpoint);
+
+      // Send push notification WITHOUT body (triggers default notification)
+      const response = await fetch(subscription.endpoint, {
+        method: 'POST',
+        headers: {
+          TTL: '86400',
+          ...vapidHeaders,
+        },
+      });
+
+      console.log(`[PushService] Push response status: ${response.status} ${response.statusText}`);
+
+      if (!response.ok) {
+        // If subscription is no longer valid, remove it
+        if (response.status === 404 || response.status === 410) {
+          console.log(`Removing invalid subscription: ${subscription.endpoint}`);
+          await this.unsubscribe(subscription.endpoint);
+          return;
+        }
+        const errorText = await response.text();
+        throw new Error(`Push failed: ${response.status} ${response.statusText} - ${errorText}`);
+      }
+
+      console.log(`[PushService] Push notification sent successfully (no encryption)`);
+    } catch (error) {
+      console.error('Failed to send push notification:', error);
+      throw error;
+    }
   }
 
   /**
    * Send push notification to a specific subscription
    */
   async sendNotification(subscription: PushSubscription, payload: PushPayload): Promise<void> {
+    console.log(`[PushService] Sending to endpoint: ${subscription.endpoint.substring(0, 50)}...`);
     try {
       // Create VAPID headers with proper JWT signing
       const vapidHeaders = await this.createVapidHeaders(subscription.endpoint);
@@ -109,7 +165,6 @@ export class PushService {
       const response = await fetch(subscription.endpoint, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/octet-stream',
           'Content-Encoding': 'aes128gcm',
           'Content-Length': encryptedPayload.byteLength.toString(),
           TTL: '86400',
@@ -117,6 +172,8 @@ export class PushService {
         },
         body: encryptedPayload,
       });
+
+      console.log(`[PushService] Push response status: ${response.status} ${response.statusText}`);
 
       if (!response.ok) {
         // If subscription is no longer valid, remove it
@@ -129,6 +186,8 @@ export class PushService {
         const errorText = await response.text();
         throw new Error(`Push failed: ${response.status} ${response.statusText} - ${errorText}`);
       }
+
+      console.log(`[PushService] Push notification sent successfully`);
     } catch (error) {
       console.error('Failed to send push notification:', error);
       throw error;

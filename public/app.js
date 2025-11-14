@@ -4,7 +4,10 @@ class App {
   constructor() {
     this.apiBase = '/api';
     this.userId = null;
+    this.accessToken = null;
     this.currentView = 'login';
+    this.pickerApiLoaded = false;
+    this.textCache = new Map(); // Cache for fetched text content
     this.init();
   }
 
@@ -17,8 +20,22 @@ class App {
 
         // Listen for updates
         registration.addEventListener('updatefound', () => {
+          const newWorker = registration.installing;
           console.log('Service Worker update found');
+
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              // New service worker is installed but waiting to activate
+              // Show a notification to the user
+              this.showUpdateNotification();
+            }
+          });
         });
+
+        // Check for updates periodically (every 60 seconds)
+        setInterval(() => {
+          registration.update();
+        }, 60000);
       } catch (error) {
         console.error('Service Worker registration failed:', error);
       }
@@ -33,6 +50,51 @@ class App {
 
     // Load Gemini models
     await this.loadModels();
+  }
+
+  showUpdateNotification() {
+    // Check if notification already exists
+    if (document.getElementById('update-notification')) {
+      return;
+    }
+
+    const notification = document.createElement('div');
+    notification.id = 'update-notification';
+    notification.style.cssText = `
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      background: #4CAF50;
+      color: white;
+      padding: 16px 24px;
+      border-radius: 8px;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+      z-index: 10000;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    `;
+    notification.innerHTML = `
+      <span>新しいバージョンが利用可能です</span>
+      <button style="
+        background: white;
+        color: #4CAF50;
+        border: none;
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-weight: bold;
+      " onclick="location.reload()">更新</button>
+      <button style="
+        background: transparent;
+        color: white;
+        border: 1px solid white;
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+      " onclick="this.parentElement.remove()">後で</button>
+    `;
+    document.body.appendChild(notification);
   }
 
   setupNavigation() {
@@ -84,22 +146,101 @@ class App {
     document.getElementById('loadLogsBtn').addEventListener('click', () => {
       this.loadLogs();
     });
+
+    // Picker button
+    document.getElementById('pickFolderBtn').addEventListener('click', () => {
+      this.openPicker('folderId');
+    });
+
+    // Load saved folder on page load
+    this.loadSavedFolder();
+
+    // Load saved config on page load
+    this.loadSavedConfig();
+
+    // Save config on input change
+    ['promptInput', 'temperatureInput', 'maxTokensInput', 'topPInput', 'topKInput'].forEach((id) => {
+      const element = document.getElementById(id);
+      if (element) {
+        element.addEventListener('change', () => this.saveConfig());
+        element.addEventListener('input', () => this.saveConfig());
+      }
+    });
+  }
+
+  loadSavedFolder() {
+    const savedFolderId = localStorage.getItem('folderId');
+    const savedFolderName = localStorage.getItem('folderName');
+
+    if (savedFolderId && savedFolderName) {
+      document.getElementById('folderId').value = savedFolderId;
+      document.getElementById('folderName').textContent = `選択中: ${savedFolderName}`;
+    }
+  }
+
+  loadSavedConfig() {
+    const savedConfig = localStorage.getItem('geminiConfig');
+    if (savedConfig) {
+      try {
+        const config = JSON.parse(savedConfig);
+        if (config.prompt) document.getElementById('promptInput').value = config.prompt;
+        if (config.temperature !== undefined) document.getElementById('temperatureInput').value = config.temperature;
+        if (config.maxOutputTokens) document.getElementById('maxTokensInput').value = config.maxOutputTokens;
+        if (config.topP !== undefined) document.getElementById('topPInput').value = config.topP;
+        if (config.topK) document.getElementById('topKInput').value = config.topK;
+      } catch (error) {
+        console.error('Failed to load saved config:', error);
+      }
+    }
+  }
+
+  saveConfig() {
+    const config = {};
+    const prompt = document.getElementById('promptInput').value.trim();
+    const temperature = parseFloat(document.getElementById('temperatureInput').value);
+    const maxTokens = parseInt(document.getElementById('maxTokensInput').value);
+    const topP = parseFloat(document.getElementById('topPInput').value);
+    const topK = parseInt(document.getElementById('topKInput').value);
+
+    if (prompt) config.prompt = prompt;
+    if (!isNaN(temperature)) config.temperature = temperature;
+    if (!isNaN(maxTokens)) config.maxOutputTokens = maxTokens;
+    if (!isNaN(topP)) config.topP = topP;
+    if (!isNaN(topK)) config.topK = topK;
+
+    localStorage.setItem('geminiConfig', JSON.stringify(config));
   }
 
   async checkAuth() {
-    // Try to get user info from session storage
-    const storedUserId = sessionStorage.getItem('userId');
+    // Try to get user info from local storage (userId only)
+    const storedUserId = localStorage.getItem('userId');
+
     if (storedUserId) {
-      this.userId = storedUserId;
-      this.onAuthSuccess();
-      return;
+      // Verify session is still valid by checking with server
+      try {
+        const response = await fetch(`${this.apiBase}/auth/me`, {
+          credentials: 'include',
+        });
+        if (response.ok) {
+          this.userId = storedUserId;
+          this.onAuthSuccess();
+          return;
+        } else {
+          // Session expired, clear localStorage
+          localStorage.removeItem('userId');
+        }
+      } catch (error) {
+        console.error('Failed to verify session:', error);
+        localStorage.removeItem('userId');
+      }
     }
 
     // Check if callback from OAuth
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.has('userId')) {
       this.userId = urlParams.get('userId');
-      sessionStorage.setItem('userId', this.userId);
+      localStorage.setItem('userId', this.userId);
+
       // Clean up URL
       window.history.replaceState({}, document.title, '/');
       this.onAuthSuccess();
@@ -110,22 +251,118 @@ class App {
     window.location.href = `${this.apiBase}/auth/google`;
   }
 
-  onAuthSuccess() {
+  async logout() {
+    // Call logout endpoint to clear server-side session
+    try {
+      await fetch(`${this.apiBase}/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch (error) {
+      console.error('Failed to logout:', error);
+    }
+
+    // Clear local storage
+    localStorage.removeItem('userId');
+    this.userId = null;
+    this.accessToken = null;
+
+    // Reset UI
+    document.querySelectorAll('.nav button').forEach((btn) => {
+      btn.disabled = true;
+    });
+    document.querySelector('.nav button[data-view="login"]').disabled = false;
+
+    const userInfo = document.getElementById('userInfo');
+    userInfo.classList.add('hidden');
+
+    this.switchView('login');
+  }
+
+  async onAuthSuccess() {
     // Enable navigation buttons
     document.querySelectorAll('.nav button').forEach((btn) => {
       btn.disabled = false;
     });
 
-    // Show user info
+    // Show user info with logout button
     const userInfo = document.getElementById('userInfo');
-    userInfo.innerHTML = `<span>ログイン済み (ID: ${this.userId})</span>`;
+    userInfo.innerHTML = `
+      <span>ログイン済み (ID: ${this.userId})</span>
+      <button class="btn-logout" onclick="window.app.logout()">ログアウト</button>
+    `;
     userInfo.classList.remove('hidden');
 
     // Switch to jobs view
     this.switchView('jobs');
 
+    // Load Google Picker API
+    await this.loadPickerApi();
+
     // Request push notification permission
     this.requestNotificationPermission();
+  }
+
+  async loadPickerApi() {
+    return new Promise((resolve) => {
+      gapi.load('picker', () => {
+        this.pickerApiLoaded = true;
+        console.log('Google Picker API loaded');
+        resolve();
+      });
+    });
+  }
+
+  async openPicker(targetInputId) {
+    if (!this.pickerApiLoaded) {
+      alert('Google Picker APIがまだ読み込まれていません');
+      return;
+    }
+
+    try {
+      // Get access token from server
+      const tokenResponse = await fetch(`${this.apiBase}/drive/access-token`, {
+        credentials: 'include',
+      });
+
+      if (!tokenResponse.ok) {
+        throw new Error('Failed to get access token');
+      }
+
+      const { accessToken } = await tokenResponse.json();
+
+      // Get client ID from server
+      const configResponse = await fetch(`${this.apiBase}/drive/config`);
+      const { clientId } = await configResponse.json();
+
+      // Create and show picker
+      const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS)
+        .setSelectFolderEnabled(true)
+        .setIncludeFolders(true);
+
+      const picker = new google.picker.PickerBuilder()
+        .setOAuthToken(accessToken)
+        .setCallback(async (data) => {
+          if (data.action === google.picker.Action.PICKED) {
+            const folderId = data.docs[0].id;
+            const folderName = data.docs[0].name;
+            document.getElementById(targetInputId).value = folderId;
+            document.getElementById('folderName').textContent = `選択中: ${folderName}`;
+
+            // Save to localStorage
+            localStorage.setItem('folderId', folderId);
+            localStorage.setItem('folderName', folderName);
+          }
+        })
+        .addView(view)
+        .setTitle('フォルダを選択')
+        .build();
+
+      picker.setVisible(true);
+    } catch (error) {
+      console.error('Failed to open picker:', error);
+      alert('フォルダ選択に失敗しました。再度ログインしてください。');
+    }
   }
 
   async requestNotificationPermission() {
@@ -196,7 +433,7 @@ class App {
       const { models } = await response.json();
 
       const select = document.getElementById('modelSelect');
-      select.innerHTML = '<option value="">デフォルト (gemini-2.0-flash-exp)</option>';
+      select.innerHTML = '<option value="">デフォルト (gemini-2.5-pro)</option>';
 
       models.forEach((model) => {
         const option = document.createElement('option');
@@ -216,8 +453,39 @@ class App {
     try {
       const model = document.getElementById('modelSelect').value;
       const folderId = document.getElementById('folderId').value;
-      const fileIdsInput = document.getElementById('fileIds').value;
-      const driveFileIds = fileIdsInput.split(',').map((id) => id.trim());
+
+      // Build config from form
+      const config = {};
+      const prompt = document.getElementById('promptInput').value.trim();
+      const temperature = parseFloat(document.getElementById('temperatureInput').value);
+      const maxTokens = parseInt(document.getElementById('maxTokensInput').value);
+      const topP = parseFloat(document.getElementById('topPInput').value);
+      const topK = parseInt(document.getElementById('topKInput').value);
+
+      if (prompt) config.prompt = prompt;
+      if (!isNaN(temperature)) config.temperature = temperature;
+      if (!isNaN(maxTokens)) config.maxOutputTokens = maxTokens;
+      if (!isNaN(topP)) config.topP = topP;
+      if (!isNaN(topK)) config.topK = topK;
+
+      // Get files from folder
+      const filesResponse = await fetch(
+        `${this.apiBase}/drive/files?folderId=${folderId}`,
+        {
+          credentials: 'include',
+        }
+      );
+
+      if (!filesResponse.ok) {
+        throw new Error('Failed to get files from folder');
+      }
+
+      const { files } = await filesResponse.json();
+      const driveFileIds = files.map((f) => f.id);
+
+      if (driveFileIds.length === 0) {
+        throw new Error('フォルダ内にファイルが見つかりませんでした');
+      }
 
       // Create job
       const createResponse = await fetch(`${this.apiBase}/jobs`, {
@@ -228,6 +496,7 @@ class App {
           driveFileIds,
           folderId,
           model: model || undefined,
+          config: Object.keys(config).length > 0 ? config : undefined,
         }),
       });
 
@@ -247,19 +516,22 @@ class App {
         statusDiv.innerHTML = `
           <div class="status success">
             ジョブを作成しました！ジョブID: ${jobId}<br>
-            処理が開始されました。進捗は通知で確認できます。
+            処理が開始されました。進捗は通知で確認できます。<br>
+            処理ファイル数: ${driveFileIds.length}
           </div>
         `;
 
         // Reset form
         document.getElementById('createJobForm').reset();
+        document.getElementById('folderName').textContent = '';
 
         // Switch to jobs view after 2 seconds
         setTimeout(() => {
           this.switchView('jobs');
         }, 2000);
       } else {
-        throw new Error('Failed to start processing');
+        const errorData = await processResponse.json();
+        throw new Error(errorData.message || errorData.error || 'Failed to start processing');
       }
     } catch (error) {
       statusDiv.innerHTML = `
@@ -293,16 +565,41 @@ class App {
         item.className = 'job-item';
 
         const progress = (job.progress.processed / job.progress.total) * 100;
+        const canCancel = job.status === 'pending' || job.status === 'processing';
+
+        // Format statistics
+        const stats = job.statistics || {};
+        const totalTokens = stats.totalTokens || 0;
+        const totalDuration = stats.totalDuration || 0;
+        const avgTime = stats.averageTimePerFile || 0;
+
+        const durationSeconds = (totalDuration / 1000).toFixed(1);
+        const avgTimeSeconds = (avgTime / 1000).toFixed(1);
+
+        // Format config info
+        let configInfo = '';
+        if (job.config) {
+          const configParts = [];
+          if (job.config.temperature !== undefined) configParts.push(`Temp: ${job.config.temperature}`);
+          if (job.config.maxOutputTokens) configParts.push(`MaxTokens: ${job.config.maxOutputTokens}`);
+          if (configParts.length > 0) {
+            configInfo = `<div><strong>設定:</strong> ${configParts.join(', ')}</div>`;
+          }
+        }
 
         item.innerHTML = `
-          <div>
-            <strong>Job ID:</strong> ${job.id}
-            <span class="job-status ${job.status}">${job.status}</span>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <strong>Job ID:</strong> ${job.id}
+              <span class="job-status ${job.status}">${job.status}</span>
+            </div>
+            ${canCancel ? `<button class="btn btn-danger btn-small" onclick="window.app.cancelJob('${job.id}')">キャンセル</button>` : ''}
           </div>
           <div>
             <strong>ファイル数:</strong> ${job.files.length}
             <strong>モデル:</strong> ${job.model || 'デフォルト'}
           </div>
+          ${configInfo}
           <div class="progress-bar">
             <div class="progress-fill" style="width: ${progress}%"></div>
           </div>
@@ -310,11 +607,37 @@ class App {
             <strong>進捗:</strong> ${job.progress.processed} / ${job.progress.total}
             ${job.progress.current ? `(現在: ${job.progress.current})` : ''}
           </div>
+          ${totalTokens > 0 ? `
+          <div>
+            <strong>トークン数:</strong> ${totalTokens.toLocaleString()}
+            <small>(入力: ${(stats.totalInputTokens || 0).toLocaleString()}, 出力: ${(stats.totalOutputTokens || 0).toLocaleString()})</small>
+          </div>
+          ` : ''}
+          ${totalDuration > 0 ? `
+          <div>
+            <strong>処理時間:</strong> ${durationSeconds}秒
+            <small>(平均: ${avgTimeSeconds}秒/ファイル)</small>
+          </div>
+          ` : ''}
           <div><strong>作成日時:</strong> ${new Date(job.createdAt).toLocaleString('ja-JP')}</div>
+          ${job.results && job.results.length > 0 ? `
+          <div style="margin-top: 10px;">
+            <strong>結果ファイル:</strong>
+            ${job.results.map((result, idx) => {
+              if (result.status === 'success' && result.outputFileId) {
+                return `<span class="result-file" data-file-id="${result.outputFileId}" data-file-name="${result.fileName}">📄 ${result.fileName}</span>`;
+              }
+              return '';
+            }).join('')}
+          </div>
+          ` : ''}
         `;
 
         listDiv.appendChild(item);
       });
+
+      // Setup hover tooltips for result files
+      this.setupResultFileHovers();
 
       // Auto-refresh if there are processing jobs
       const hasProcessing = jobs.some((job) => job.status === 'processing');
@@ -331,6 +654,30 @@ class App {
           エラー: ${error.message}
         </div>
       `;
+    }
+  }
+
+  async cancelJob(jobId) {
+    if (!confirm('このジョブをキャンセルしますか？')) {
+      return;
+    }
+
+    try {
+      const response = await fetch(`${this.apiBase}/jobs/${jobId}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: this.userId }),
+      });
+
+      if (response.ok) {
+        alert('ジョブをキャンセルしました');
+        this.loadJobs(); // Reload jobs list
+      } else {
+        const errorData = await response.json();
+        alert(`キャンセル失敗: ${errorData.error}`);
+      }
+    } catch (error) {
+      alert(`エラー: ${error.message}`);
     }
   }
 
@@ -381,13 +728,77 @@ class App {
       `;
     }
   }
+
+  setupResultFileHovers() {
+    const modal = document.getElementById('textModal');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalBody = document.getElementById('modalBody');
+    const modalClose = document.getElementById('modalClose');
+    const resultFiles = document.querySelectorAll('.result-file');
+
+    // Close modal on close button click
+    modalClose.addEventListener('click', () => {
+      modal.classList.remove('visible');
+    });
+
+    // Close modal on overlay click
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        modal.classList.remove('visible');
+      }
+    });
+
+    // Close modal on Escape key
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal.classList.contains('visible')) {
+        modal.classList.remove('visible');
+      }
+    });
+
+    resultFiles.forEach((element) => {
+      element.addEventListener('click', async (e) => {
+        e.preventDefault();
+        const fileId = element.getAttribute('data-file-id');
+        const fileName = element.getAttribute('data-file-name');
+
+        // Show modal with loading state
+        modalTitle.textContent = fileName;
+        modalBody.innerHTML = '<div class="modal-loading">読み込み中...</div>';
+        modal.classList.add('visible');
+
+        // Fetch text content
+        try {
+          let content;
+          if (this.textCache.has(fileId)) {
+            content = this.textCache.get(fileId);
+          } else {
+            const response = await fetch(
+              `${this.apiBase}/drive/files/${fileId}/content`,
+              { credentials: 'include' }
+            );
+            if (!response.ok) {
+              throw new Error('Failed to fetch file content');
+            }
+            const data = await response.json();
+            content = data.content;
+            this.textCache.set(fileId, content);
+          }
+
+          // Show content (no truncation for modal)
+          modalBody.innerHTML = `<div class="modal-content">${content}</div>`;
+        } catch (error) {
+          modalBody.innerHTML = `<div class="modal-error">読み込み失敗: ${error.message}</div>`;
+        }
+      });
+    });
+  }
 }
 
 // Initialize app when DOM is ready
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
-    new App();
+    window.app = new App();
   });
 } else {
-  new App();
+  window.app = new App();
 }

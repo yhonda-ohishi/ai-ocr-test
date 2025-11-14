@@ -27,8 +27,14 @@ export interface ProcessingResult {
   status: 'success' | 'error';
   extractedText?: string;
   outputFileId?: string;
+  rawResponseFileId?: string;
   error?: string;
   processingTime: number;
+  tokens?: {
+    input: number;
+    output: number;
+    total: number;
+  };
 }
 
 export class JobProcessor {
@@ -50,7 +56,8 @@ export class JobProcessor {
   async processFile(
     file: FileToProcess,
     outputFolderId: string,
-    defaultModel?: string
+    defaultModel?: string,
+    config?: any
   ): Promise<ProcessingResult> {
     const startTime = Date.now();
 
@@ -65,36 +72,45 @@ export class JobProcessor {
 
       // Process with Gemini
       const model = file.model || defaultModel || 'gemini-2.0-flash-exp';
-      let extractedText: string;
+      let geminiResponse;
 
       if (file.mimeType === 'application/pdf') {
-        extractedText = await this.geminiService.processPDF(fileContent, model);
+        geminiResponse = await this.geminiService.processPDF(fileContent, model, config);
       } else {
-        extractedText = await this.geminiService.processImage(fileContent, file.mimeType, model);
+        geminiResponse = await this.geminiService.processImage(fileContent, file.mimeType, model, config);
       }
 
-      // Upload result to Drive
+      // Upload result to Drive (both text and raw response)
       const uploadResult = await this.driveService.uploadOCRResult(
         file.name,
-        extractedText,
+        geminiResponse.text,
+        geminiResponse.rawResponse,
         outputFolderId
       );
 
       const processingTime = Date.now() - startTime;
 
       await this.logger.info(`File processed successfully: ${file.name}`, {
-        outputFileId: uploadResult.id,
+        outputFileId: uploadResult.text.id,
+        rawResponseFileId: uploadResult.raw.id,
         processingTime,
-        textLength: extractedText.length,
+        textLength: geminiResponse.text.length,
+        tokens: geminiResponse.usage,
       });
 
       return {
         fileId: file.driveFileId,
         fileName: file.name,
         status: 'success',
-        extractedText,
-        outputFileId: uploadResult.id,
+        extractedText: geminiResponse.text,
+        outputFileId: uploadResult.text.id,
+        rawResponseFileId: uploadResult.raw.id,
         processingTime,
+        tokens: {
+          input: geminiResponse.usage.promptTokenCount,
+          output: geminiResponse.usage.candidatesTokenCount,
+          total: geminiResponse.usage.totalTokenCount,
+        },
       };
     } catch (error) {
       const processingTime = Date.now() - startTime;
@@ -122,12 +138,15 @@ export class JobProcessor {
     files: FileToProcess[],
     parentFolderId: string,
     defaultModel?: string,
-    onProgress?: (processed: number, current: string) => Promise<void>
+    config?: any,
+    onProgress?: (processed: number, current: string) => Promise<void>,
+    onFileComplete?: (result: ProcessingResult) => Promise<void>
   ): Promise<ProcessingResult[]> {
     try {
       await this.logger.info('Job processing started', {
         filesCount: files.length,
         model: defaultModel,
+        config: config || {},
       });
 
       // Create timestamped output folder
@@ -146,8 +165,13 @@ export class JobProcessor {
         }
 
         // Process file
-        const result = await this.processFile(file, outputFolderId, defaultModel);
+        const result = await this.processFile(file, outputFolderId, defaultModel, config);
         results.push(result);
+
+        // Notify file completion for statistics update
+        if (onFileComplete) {
+          await onFileComplete(result);
+        }
 
         // Small delay between files to avoid rate limiting
         if (i < files.length - 1) {

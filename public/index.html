@@ -10,6 +10,10 @@
     <!-- PWA Manifest -->
     <link rel="manifest" href="/manifest.json" />
 
+    <!-- Google API -->
+    <script src="https://apis.google.com/js/api.js"></script>
+    <script src="https://accounts.google.com/gsi/client"></script>
+
     <!-- Icons -->
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192x192.png" />
     <link rel="apple-touch-icon" href="/icon-192x192.png" />
@@ -189,6 +193,24 @@
         color: #d32f2f;
       }
 
+      .job-status.cancelled {
+        background: #f5f5f5;
+        color: #757575;
+      }
+
+      .btn-danger {
+        background: #d32f2f;
+      }
+
+      .btn-danger:hover {
+        background: #b71c1c;
+      }
+
+      .btn-small {
+        padding: 6px 12px;
+        font-size: 14px;
+      }
+
       .progress-bar {
         width: 100%;
         height: 8px;
@@ -223,6 +245,20 @@
         font-size: 16px;
       }
 
+      .input-with-button {
+        display: flex;
+        gap: 10px;
+        align-items: stretch;
+      }
+
+      .input-with-button input {
+        flex: 1;
+      }
+
+      .input-with-button button {
+        white-space: nowrap;
+      }
+
       .loader {
         border: 4px solid #f3f3f3;
         border-top: 4px solid #4285f4;
@@ -249,6 +285,10 @@
       #userInfo {
         text-align: center;
         padding: 10px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 15px;
       }
 
       #userInfo img {
@@ -258,9 +298,137 @@
         vertical-align: middle;
         margin-right: 10px;
       }
+
+      .btn-logout {
+        background: rgba(255, 255, 255, 0.2);
+        color: white;
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 14px;
+        transition: background 0.3s;
+      }
+
+      .btn-logout:hover {
+        background: rgba(255, 255, 255, 0.3);
+      }
+
+      .result-file {
+        display: inline-block;
+        color: #4285f4;
+        cursor: pointer;
+        text-decoration: underline;
+        margin-right: 10px;
+        position: relative;
+      }
+
+      .result-file:hover {
+        color: #3367d6;
+      }
+
+      .modal-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.5);
+        z-index: 1000;
+        display: none;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .modal-overlay.visible {
+        display: flex;
+      }
+
+      .modal {
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+        max-width: 800px;
+        max-height: 80vh;
+        width: 90%;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .modal-header {
+        padding: 20px;
+        border-bottom: 1px solid #e0e0e0;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .modal-title {
+        font-weight: 600;
+        font-size: 16px;
+        color: #333;
+      }
+
+      .modal-close {
+        background: none;
+        border: none;
+        font-size: 24px;
+        cursor: pointer;
+        color: #666;
+        padding: 0;
+        width: 32px;
+        height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 4px;
+        transition: background 0.2s;
+      }
+
+      .modal-close:hover {
+        background: #f5f5f5;
+      }
+
+      .modal-body {
+        padding: 20px;
+        overflow-y: auto;
+        flex: 1;
+      }
+
+      .modal-loading {
+        color: #666;
+        font-style: italic;
+        text-align: center;
+        padding: 40px;
+      }
+
+      .modal-error {
+        color: #d32f2f;
+        text-align: center;
+        padding: 40px;
+      }
+
+      .modal-content {
+        font-size: 14px;
+        line-height: 1.8;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+        color: #333;
+        font-family: 'Courier New', Courier, monospace;
+      }
     </style>
   </head>
   <body>
+    <!-- Modal for text preview -->
+    <div id="textModal" class="modal-overlay">
+      <div class="modal">
+        <div class="modal-header">
+          <div class="modal-title" id="modalTitle"></div>
+          <button class="modal-close" id="modalClose">×</button>
+        </div>
+        <div class="modal-body" id="modalBody"></div>
+      </div>
+    </div>
     <header>
       <div class="container">
         <h1>AI OCR Processor</h1>
@@ -303,26 +471,58 @@
           </div>
 
           <div class="form-group">
-            <label>Google Drive フォルダID</label>
-            <input
-              type="text"
-              id="folderId"
-              placeholder="フォルダIDを入力"
-              required
-            />
-            <small>処理結果を保存するフォルダのIDを入力してください</small>
+            <label>Google Drive フォルダ</label>
+            <div class="input-with-button">
+              <input
+                type="text"
+                id="folderId"
+                placeholder="フォルダIDを入力または選択"
+                required
+                readonly
+                style="background-color: #f5f5f5;"
+              />
+              <button type="button" id="pickFolderBtn" class="btn">フォルダ選択</button>
+            </div>
+            <div id="folderName" style="margin-top: 5px; font-size: 14px; color: #666;"></div>
+            <small>処理したいファイルが入っているフォルダを選択してください。結果は同じフォルダ内に「出力」フォルダが作成されます。</small>
           </div>
 
-          <div class="form-group">
-            <label>処理するファイルID（カンマ区切り）</label>
-            <input
-              type="text"
-              id="fileIds"
-              placeholder="fileId1,fileId2,fileId3"
-              required
-            />
-            <small>処理したいファイルのIDをカンマ区切りで入力してください</small>
-          </div>
+          <details style="margin-bottom: 20px;">
+            <summary style="cursor: pointer; font-weight: 600; margin-bottom: 10px;">詳細設定 (オプション)</summary>
+
+            <div class="form-group">
+              <label>プロンプト</label>
+              <textarea id="promptInput" rows="4" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; font-family: inherit;">このドキュメントのテキストを抽出してください。
+- 可能な限り元のレイアウト・構造を保持
+- 表やリストも正確に再現
+- 日本語・英語の混在文書に対応</textarea>
+              <small>Gemini AIに送信するプロンプトを編集できます</small>
+            </div>
+
+            <div class="form-group">
+              <label>Temperature (0.0 - 2.0)</label>
+              <input type="number" id="temperatureInput" min="0" max="2" step="0.1" placeholder="デフォルト: 1.0" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" />
+              <small>値が高いほどランダム性が増加します</small>
+            </div>
+
+            <div class="form-group">
+              <label>Max Output Tokens</label>
+              <input type="number" id="maxTokensInput" min="1" placeholder="デフォルト: 8192" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" />
+              <small>出力の最大トークン数</small>
+            </div>
+
+            <div class="form-group">
+              <label>Top P (0.0 - 1.0)</label>
+              <input type="number" id="topPInput" min="0" max="1" step="0.05" placeholder="デフォルト: 0.95" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" />
+              <small>累積確率でトークンを選択</small>
+            </div>
+
+            <div class="form-group">
+              <label>Top K</label>
+              <input type="number" id="topKInput" min="1" placeholder="デフォルト: 40" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px;" />
+              <small>上位K個のトークンから選択</small>
+            </div>
+          </details>
 
           <button type="submit" class="btn">ジョブを作成</button>
         </form>

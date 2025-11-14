@@ -16,18 +16,25 @@ async function getAccessToken(c: any, userId: string): Promise<string | null> {
     return null;
   }
 
+  interface TokenResult {
+    access_token: string;
+    expires_at: number;
+  }
+
+  const tokenData = result as TokenResult;
+
   // Check if token is expired
-  if (result.expires_at < Date.now() / 1000) {
+  if (tokenData.expires_at < Date.now() / 1000) {
     return null;
   }
 
-  return result.access_token as string;
+  return tokenData.access_token;
 }
 
 // Start processing a job
 process.post('/start/:jobId', async (c) => {
   try {
-    const { jobId } = c.param();
+    const { jobId } = c.req.param();
     const body = await c.req.json();
     const { userId, folderId } = body;
 
@@ -107,6 +114,7 @@ process.post('/start/:jobId', async (c) => {
             files,
             folderId,
             job.model,
+            job.config,
             async (processed, current) => {
               await stub.updateProgress(jobId, processed, current);
               // Send progress notification
@@ -114,6 +122,12 @@ process.post('/start/:jobId', async (c) => {
                 await pushService
                   .notifyJobProgress(userId, jobId, processed, files.length, current)
                   .catch(console.error);
+              }
+            },
+            async (result) => {
+              // Update statistics after each file
+              if (result.tokens) {
+                await stub.updateStatistics(jobId, result.tokens, result.processingTime);
               }
             }
           );
@@ -154,8 +168,14 @@ process.post('/start/:jobId', async (c) => {
       jobId,
     });
   } catch (error) {
-    console.error('Error starting job processing:', error);
-    return c.json({ error: 'Failed to start job processing' }, 500);
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorStack = error instanceof Error ? error.stack : '';
+    console.error('Error starting job processing:', errorMessage, errorStack);
+    return c.json({
+      error: 'Failed to start job processing',
+      message: errorMessage,
+      details: c.env.ENVIRONMENT === 'development' ? errorStack : undefined,
+    }, 500);
   }
 });
 

@@ -3,6 +3,26 @@ import { setCookie, getCookie } from 'hono/cookie';
 
 const auth = new Hono<{ Bindings: Env }>();
 
+// Google OAuth response types
+interface GoogleTokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in: number;
+  scope: string;
+  token_type: string;
+}
+
+interface GoogleUserInfo {
+  id: string;
+  email: string;
+  verified_email: boolean;
+  name: string;
+  given_name: string;
+  family_name: string;
+  picture: string;
+  locale: string;
+}
+
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v2/userinfo';
@@ -91,7 +111,7 @@ auth.get('/callback', async (c) => {
       return c.json({ error: 'Failed to exchange authorization code' }, 500);
     }
 
-    const tokens = await tokenResponse.json();
+    const tokens = await tokenResponse.json() as GoogleTokenResponse;
     const { access_token, refresh_token, expires_in } = tokens;
 
     // Get user info
@@ -105,7 +125,7 @@ auth.get('/callback', async (c) => {
       return c.json({ error: 'Failed to fetch user info' }, 500);
     }
 
-    const userInfo = await userInfoResponse.json();
+    const userInfo = await userInfoResponse.json() as GoogleUserInfo;
 
     // Store tokens in D1 (encrypted in production)
     const userId = userInfo.id;
@@ -132,8 +152,8 @@ auth.get('/callback', async (c) => {
       maxAge: expires_in,
     });
 
-    // Redirect to frontend
-    return c.redirect('/?auth=success');
+    // Redirect to frontend with userId
+    return c.redirect(`/?userId=${userId}&auth=success`);
   } catch (error) {
     console.error('OAuth error:', error);
     return c.json({ error: 'Authentication failed' }, 500);
@@ -181,7 +201,7 @@ auth.post('/refresh', async (c) => {
       return c.json({ error: 'Failed to refresh token' }, 500);
     }
 
-    const tokens = await tokenResponse.json();
+    const tokens = await tokenResponse.json() as GoogleTokenResponse;
     const { access_token, expires_in } = tokens;
     const expiresAt = Math.floor(Date.now() / 1000) + expires_in;
 
@@ -242,7 +262,7 @@ auth.get('/me', async (c) => {
       return c.json({ error: 'Invalid or expired token' }, 401);
     }
 
-    const userInfo = await userInfoResponse.json();
+    const userInfo = await userInfoResponse.json() as GoogleUserInfo;
     return c.json(userInfo);
   } catch (error) {
     console.error('Failed to get user info:', error);

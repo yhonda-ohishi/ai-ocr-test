@@ -7,10 +7,13 @@ import { Context, Next } from 'hono';
  */
 export const cors = () => {
   return async (c: Context, next: Next) => {
+    const origin = c.req.header('Origin') || '*';
+
     // Set CORS headers
-    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Origin', origin);
+    c.header('Access-Control-Allow-Credentials', 'true');
     c.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Gemini-API-Key');
+    c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Gemini-API-Key, Cookie');
     c.header('Access-Control-Max-Age', '86400');
 
     // Handle preflight requests
@@ -36,7 +39,7 @@ export const securityHeaders = () => {
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://generativelanguage.googleapis.com https://www.googleapis.com"
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://generativelanguage.googleapis.com https://www.googleapis.com https://accounts.google.com; frame-src https://accounts.google.com https://docs.google.com"
     );
     c.header(
       'Permissions-Policy',

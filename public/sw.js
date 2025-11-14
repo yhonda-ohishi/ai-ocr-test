@@ -1,6 +1,6 @@
 // Service Worker for AI OCR Processor PWA
 
-const CACHE_NAME = 'ai-ocr-v1';
+const CACHE_NAME = 'ai-ocr-v2';
 const STATIC_CACHE_URLS = [
   '/',
   '/index.html',
@@ -20,7 +20,8 @@ self.addEventListener('install', (event) => {
       });
     })
   );
-  self.skipWaiting();
+  // Don't force immediate activation - wait for user to close all tabs
+  // This prevents disrupting the current session
 });
 
 // Activate event - clean up old caches
@@ -36,9 +37,12 @@ self.addEventListener('activate', (event) => {
           }
         })
       );
+    }).then(() => {
+      // Only claim clients after cache cleanup is complete
+      // This ensures a smooth transition
+      return self.clients.claim();
     })
   );
-  self.clients.claim();
 });
 
 // Fetch event - network first, fallback to cache

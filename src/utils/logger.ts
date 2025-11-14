@@ -55,18 +55,8 @@ export class Logger {
     return this.insertLog('warn', message, metadata);
   }
 
-  error(message: string, error?: Error, metadata?: LogMetadata): Promise<void> {
-    const enhancedMetadata: LogMetadata = {
-      ...metadata,
-      error: error
-        ? {
-            name: error.name,
-            message: error.message,
-            stack: error.stack,
-          }
-        : undefined,
-    };
-    return this.insertLog('error', message, enhancedMetadata);
+  error(message: string, metadata?: LogMetadata): Promise<void> {
+    return this.insertLog('error', message, metadata);
   }
 
   static async getLogs(

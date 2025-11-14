@@ -7,7 +7,7 @@ const jobs = new Hono<{ Bindings: Env }>();
 jobs.post('/', async (c) => {
   try {
     const body = await c.req.json();
-    const { userId, driveFileIds, folderId, model, fileModels } = body;
+    const { userId, driveFileIds, folderId, model, fileModels, config } = body;
 
     if (!userId || !driveFileIds || !folderId) {
       return c.json({ error: 'Missing required fields' }, 400);
@@ -26,14 +26,15 @@ jobs.post('/', async (c) => {
       model: fileModels?.[fileId] || model,
     }));
 
-    // Create job
-    const jobId = await stub.createJob(userId, files, model);
+    // Create job with config
+    const jobId = await stub.createJob(userId, files, model, config);
 
     // Log job creation
     const logger = new Logger(c.env.DB, userId, jobId);
     await logger.info('Job created', {
       filesCount: files.length,
       model: model || 'default',
+      config: config || {},
     });
 
     return c.json({ jobId }, 201);
@@ -46,7 +47,7 @@ jobs.post('/', async (c) => {
 // Get job by ID
 jobs.get('/:jobId', async (c) => {
   try {
-    const { jobId } = c.param();
+    const { jobId } = c.req.param();
     const userId = c.req.query('userId');
 
     if (!userId) {
@@ -96,7 +97,7 @@ jobs.get('/', async (c) => {
 // Update job status
 jobs.patch('/:jobId/status', async (c) => {
   try {
-    const { jobId } = c.param();
+    const { jobId } = c.req.param();
     const body = await c.req.json();
     const { userId, status, error } = body;
 
@@ -123,7 +124,7 @@ jobs.patch('/:jobId/status', async (c) => {
 // Update job progress
 jobs.patch('/:jobId/progress', async (c) => {
   try {
-    const { jobId } = c.param();
+    const { jobId } = c.req.param();
     const body = await c.req.json();
     const { userId, processed, current } = body;
 
@@ -146,7 +147,7 @@ jobs.patch('/:jobId/progress', async (c) => {
 // Add result to job
 jobs.post('/:jobId/results', async (c) => {
   try {
-    const { jobId } = c.param();
+    const { jobId } = c.req.param();
     const body = await c.req.json();
     const { userId, result } = body;
 
@@ -170,6 +171,34 @@ jobs.post('/:jobId/results', async (c) => {
   } catch (error) {
     console.error('Error adding result:', error);
     return c.json({ error: 'Failed to add result' }, 500);
+  }
+});
+
+// Cancel job
+jobs.post('/:jobId/cancel', async (c) => {
+  try {
+    const { jobId } = c.req.param();
+    const body = await c.req.json();
+    const { userId } = body;
+
+    if (!userId) {
+      return c.json({ error: 'Missing required field: userId' }, 400);
+    }
+
+    const id = c.env.JOB_MANAGER.idFromName(userId);
+    const stub = c.env.JOB_MANAGER.get(id);
+
+    await stub.cancelJob(jobId);
+
+    // Log cancellation
+    const logger = new Logger(c.env.DB, userId, jobId);
+    await logger.info('Job cancelled by user');
+
+    return c.json({ success: true, message: 'Job cancelled' });
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    console.error('Error cancelling job:', errorMessage);
+    return c.json({ error: errorMessage }, 500);
   }
 });
 

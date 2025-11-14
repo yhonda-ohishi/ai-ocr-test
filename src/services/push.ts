@@ -158,11 +158,20 @@ export class PushService {
     const encodedPayload = this.base64UrlEncode(JSON.stringify(jwtPayload));
     const unsignedToken = `${encodedHeader}.${encodedPayload}`;
 
-    // Import VAPID private key for signing
-    const privateKeyBuffer = this.urlBase64ToUint8Array(this.vapidPrivateKey);
+    // Import VAPID private key as JWK format for signing
+    const privateKeyBytes = this.urlBase64ToUint8Array(this.vapidPrivateKey);
+
+    // Convert private key bytes to JWK format
+    const privateKeyJwk = {
+      kty: 'EC',
+      crv: 'P-256',
+      d: this.arrayBufferToBase64Url(privateKeyBytes),
+      ext: true,
+    };
+
     const privateKey = await crypto.subtle.importKey(
-      'raw',
-      privateKeyBuffer,
+      'jwk',
+      privateKeyJwk,
       {
         name: 'ECDSA',
         namedCurve: 'P-256',
@@ -172,7 +181,7 @@ export class PushService {
     );
 
     // Sign the JWT
-    const signature = await crypto.subtle.sign(
+    const derSignature = await crypto.subtle.sign(
       {
         name: 'ECDSA',
         hash: { name: 'SHA-256' },
@@ -181,16 +190,75 @@ export class PushService {
       new TextEncoder().encode(unsignedToken)
     );
 
+    // Convert DER signature to raw R|S format for JWT
+    const rawSignature = this.derToRaw(new Uint8Array(derSignature));
+
     // Encode signature
-    const encodedSignature = this.base64UrlEncode(
-      String.fromCharCode(...new Uint8Array(signature))
-    );
+    const encodedSignature = this.arrayBufferToBase64Url(rawSignature);
 
     const jwt = `${unsignedToken}.${encodedSignature}`;
 
     return {
       Authorization: `vapid t=${jwt}, k=${this.vapidPublicKey}`,
     };
+  }
+
+  /**
+   * Convert DER-encoded ECDSA signature to raw R|S format
+   */
+  private derToRaw(derSignature: Uint8Array): Uint8Array {
+    // DER format: 0x30 [total-length] 0x02 [R-length] [R] 0x02 [S-length] [S]
+    let offset = 0;
+
+    // Skip sequence tag and length
+    if (derSignature[offset++] !== 0x30) {
+      throw new Error('Invalid DER signature');
+    }
+    offset++; // Skip total length
+
+    // Parse R
+    if (derSignature[offset++] !== 0x02) {
+      throw new Error('Invalid DER signature');
+    }
+    let rLen = derSignature[offset++];
+    let r = derSignature.slice(offset, offset + rLen);
+    offset += rLen;
+
+    // Remove leading zero if present (for positive numbers)
+    if (r[0] === 0x00) {
+      r = r.slice(1);
+    }
+
+    // Parse S
+    if (derSignature[offset++] !== 0x02) {
+      throw new Error('Invalid DER signature');
+    }
+    let sLen = derSignature[offset++];
+    let s = derSignature.slice(offset, offset + sLen);
+
+    // Remove leading zero if present
+    if (s[0] === 0x00) {
+      s = s.slice(1);
+    }
+
+    // Pad R and S to 32 bytes each (for P-256)
+    const rawSignature = new Uint8Array(64);
+    rawSignature.set(r, 32 - r.length);
+    rawSignature.set(s, 64 - s.length);
+
+    return rawSignature;
+  }
+
+  /**
+   * Convert ArrayBuffer to base64url string
+   */
+  private arrayBufferToBase64Url(buffer: Uint8Array): string {
+    let binary = '';
+    for (let i = 0; i < buffer.length; i++) {
+      binary += String.fromCharCode(buffer[i]);
+    }
+    const base64 = btoa(binary);
+    return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
   }
 
   /**

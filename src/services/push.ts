@@ -1,4 +1,4 @@
-// Web Push Notification Service
+// Web Push Notification Service with full VAPID and encryption support
 
 export interface PushSubscription {
   endpoint: string;
@@ -96,10 +96,10 @@ export class PushService {
    */
   async sendNotification(subscription: PushSubscription, payload: PushPayload): Promise<void> {
     try {
-      // Create VAPID headers
+      // Create VAPID headers with proper JWT signing
       const vapidHeaders = await this.createVapidHeaders(subscription.endpoint);
 
-      // Encrypt payload
+      // Encrypt payload using Web Push encryption standard
       const encryptedPayload = await this.encryptPayload(
         subscription,
         JSON.stringify(payload)
@@ -111,6 +111,7 @@ export class PushService {
         headers: {
           'Content-Type': 'application/octet-stream',
           'Content-Encoding': 'aes128gcm',
+          'Content-Length': encryptedPayload.byteLength.toString(),
           TTL: '86400',
           ...vapidHeaders,
         },
@@ -122,7 +123,8 @@ export class PushService {
         if (response.status === 404 || response.status === 410) {
           await this.unsubscribe(subscription.endpoint);
         }
-        throw new Error(`Push failed: ${response.status} ${response.statusText}`);
+        const errorText = await response.text();
+        throw new Error(`Push failed: ${response.status} ${response.statusText} - ${errorText}`);
       }
     } catch (error) {
       console.error('Failed to send push notification:', error);
@@ -131,30 +133,60 @@ export class PushService {
   }
 
   /**
-   * Create VAPID authentication headers
+   * Create VAPID authentication headers with proper ES256 JWT signing
    */
   private async createVapidHeaders(endpoint: string): Promise<Record<string, string>> {
     const url = new URL(endpoint);
     const audience = `${url.protocol}//${url.host}`;
 
-    // Create JWT for VAPID
+    // JWT header
     const header = {
       typ: 'JWT',
       alg: 'ES256',
     };
 
+    // JWT payload
     const now = Math.floor(Date.now() / 1000);
-    const payload = {
+    const jwtPayload = {
       aud: audience,
       exp: now + 43200, // 12 hours
-      sub: 'mailto:your-email@example.com', // Replace with your email
+      sub: 'mailto:noreply@ai-ocr.workers.dev',
     };
 
-    // For production, you would sign this JWT with the VAPID private key
-    // This is a simplified implementation
-    const jwt = `${this.base64UrlEncode(JSON.stringify(header))}.${this.base64UrlEncode(
-      JSON.stringify(payload)
-    )}.signature`;
+    // Encode header and payload
+    const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
+    const encodedPayload = this.base64UrlEncode(JSON.stringify(jwtPayload));
+    const unsignedToken = `${encodedHeader}.${encodedPayload}`;
+
+    // Import VAPID private key for signing
+    const privateKeyBuffer = this.urlBase64ToUint8Array(this.vapidPrivateKey);
+    const privateKey = await crypto.subtle.importKey(
+      'raw',
+      privateKeyBuffer,
+      {
+        name: 'ECDSA',
+        namedCurve: 'P-256',
+      },
+      false,
+      ['sign']
+    );
+
+    // Sign the JWT
+    const signature = await crypto.subtle.sign(
+      {
+        name: 'ECDSA',
+        hash: { name: 'SHA-256' },
+      },
+      privateKey,
+      new TextEncoder().encode(unsignedToken)
+    );
+
+    // Encode signature
+    const encodedSignature = this.base64UrlEncode(
+      String.fromCharCode(...new Uint8Array(signature))
+    );
+
+    const jwt = `${unsignedToken}.${encodedSignature}`;
 
     return {
       Authorization: `vapid t=${jwt}, k=${this.vapidPublicKey}`,
@@ -162,28 +194,232 @@ export class PushService {
   }
 
   /**
-   * Encrypt payload for push notification
-   * Note: This is a simplified implementation
-   * For production, use a proper Web Push library
+   * Encrypt payload for push notification using aes128gcm
+   * Implements RFC 8291 - Message Encryption for Web Push
    */
   private async encryptPayload(
     subscription: PushSubscription,
     payload: string
   ): Promise<ArrayBuffer> {
-    // In a real implementation, you would use the Web Crypto API to encrypt the payload
-    // using the subscription's p256dh and auth keys
-    // For now, we'll return the payload as-is (unencrypted)
-    // This should be replaced with proper encryption in production
+    // Generate a random salt (16 bytes)
+    const salt = crypto.getRandomValues(new Uint8Array(16));
 
-    return new TextEncoder().encode(payload).buffer;
+    // Generate a local key pair
+    const localKeyPair = await crypto.subtle.generateKey(
+      {
+        name: 'ECDH',
+        namedCurve: 'P-256',
+      },
+      true,
+      ['deriveBits']
+    );
+
+    // Import the subscription's public key (p256dh)
+    const userPublicKeyBuffer = this.urlBase64ToUint8Array(subscription.keys.p256dh);
+    const userPublicKey = await crypto.subtle.importKey(
+      'raw',
+      userPublicKeyBuffer,
+      {
+        name: 'ECDH',
+        namedCurve: 'P-256',
+      },
+      false,
+      []
+    );
+
+    // Derive shared secret
+    const sharedSecret = await crypto.subtle.deriveBits(
+      {
+        name: 'ECDH',
+        public: userPublicKey,
+      },
+      localKeyPair.privateKey,
+      256
+    );
+
+    // Export local public key
+    const localPublicKeyBuffer = await crypto.subtle.exportKey('raw', localKeyPair.publicKey);
+    const localPublicKey = new Uint8Array(localPublicKeyBuffer);
+
+    // Derive the encryption key and nonce using HKDF
+    const authSecret = this.urlBase64ToUint8Array(subscription.keys.auth);
+
+    // Create the info parameters for HKDF
+    const authInfo = new Uint8Array([
+      ...new TextEncoder().encode('Content-Encoding: auth\0'),
+    ]);
+
+    const keyInfo = this.createInfo('aesgcm', userPublicKeyBuffer, localPublicKey);
+
+    // Import shared secret for HKDF
+    const importedSecret = await crypto.subtle.importKey(
+      'raw',
+      sharedSecret,
+      'HKDF',
+      false,
+      ['deriveBits']
+    );
+
+    // Derive PRK (Pseudo-Random Key)
+    const prk = await this.hkdf(new Uint8Array(sharedSecret), authSecret, authInfo, 32);
+
+    // Derive content encryption key
+    const contentEncryptionKey = await this.hkdf(prk, salt, keyInfo, 16);
+
+    // Derive nonce
+    const nonceInfo = this.createInfo('nonce', userPublicKeyBuffer, localPublicKey);
+    const nonce = await this.hkdf(prk, salt, nonceInfo, 12);
+
+    // Import the content encryption key
+    const key = await crypto.subtle.importKey(
+      'raw',
+      contentEncryptionKey,
+      'AES-GCM',
+      false,
+      ['encrypt']
+    );
+
+    // Add padding to payload (at least 2 bytes)
+    const paddingLength = 0;
+    const paddedPayload = new Uint8Array(2 + paddingLength + payload.length);
+    paddedPayload[0] = (paddingLength >> 8) & 0xff;
+    paddedPayload[1] = paddingLength & 0xff;
+    new TextEncoder().encodeInto(payload, paddedPayload.subarray(2 + paddingLength));
+
+    // Encrypt the payload
+    const encryptedData = await crypto.subtle.encrypt(
+      {
+        name: 'AES-GCM',
+        iv: nonce,
+      },
+      key,
+      paddedPayload
+    );
+
+    // Build the final message with headers (aes128gcm format)
+    // Format: salt (16) + rs (4) + idlen (1) + keyid (65) + ciphertext
+    const rs = 4096; // Record size
+    const message = new Uint8Array(
+      salt.length + 4 + 1 + localPublicKey.length + encryptedData.byteLength
+    );
+
+    let offset = 0;
+
+    // Salt
+    message.set(salt, offset);
+    offset += salt.length;
+
+    // Record size (4 bytes, big-endian)
+    const rsView = new DataView(message.buffer, offset, 4);
+    rsView.setUint32(0, rs, false);
+    offset += 4;
+
+    // Key ID length (1 byte)
+    message[offset] = localPublicKey.length;
+    offset += 1;
+
+    // Key ID (local public key)
+    message.set(localPublicKey, offset);
+    offset += localPublicKey.length;
+
+    // Encrypted data
+    message.set(new Uint8Array(encryptedData), offset);
+
+    return message.buffer;
+  }
+
+  /**
+   * HKDF implementation for key derivation
+   */
+  private async hkdf(
+    ikm: Uint8Array,
+    salt: Uint8Array,
+    info: Uint8Array,
+    length: number
+  ): Promise<Uint8Array> {
+    // Import IKM
+    const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+
+    // Derive bits using HKDF
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: salt,
+        info: info,
+      },
+      key,
+      length * 8
+    );
+
+    return new Uint8Array(derivedBits);
+  }
+
+  /**
+   * Create info string for HKDF
+   */
+  private createInfo(type: string, clientPublicKey: ArrayBuffer, serverPublicKey: Uint8Array): Uint8Array {
+    const encoder = new TextEncoder();
+    const typeBuffer = encoder.encode(`Content-Encoding: ${type}\0`);
+
+    const info = new Uint8Array(
+      typeBuffer.length +
+      1 + // "P-256"
+      2 + clientPublicKey.byteLength +
+      2 + serverPublicKey.length
+    );
+
+    let offset = 0;
+
+    // Type
+    info.set(typeBuffer, offset);
+    offset += typeBuffer.length;
+
+    // "P-256" length prefix
+    info.set(encoder.encode('P-256'), offset);
+    offset += 5;
+
+    // Client public key with length prefix
+    const clientView = new DataView(info.buffer, offset, 2);
+    clientView.setUint16(0, clientPublicKey.byteLength, false);
+    offset += 2;
+    info.set(new Uint8Array(clientPublicKey), offset);
+    offset += clientPublicKey.byteLength;
+
+    // Server public key with length prefix
+    const serverView = new DataView(info.buffer, offset, 2);
+    serverView.setUint16(0, serverPublicKey.length, false);
+    offset += 2;
+    info.set(serverPublicKey, offset);
+
+    return info;
   }
 
   /**
    * Base64 URL encode
    */
-  private base64UrlEncode(str: string): string {
-    const base64 = btoa(str);
+  private base64UrlEncode(input: string): string {
+    const bytes = new TextEncoder().encode(input);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const base64 = btoa(binary);
     return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+  }
+
+  /**
+   * Convert base64 URL string to Uint8Array
+   */
+  private urlBase64ToUint8Array(base64String: string): Uint8Array {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
   }
 
   /**

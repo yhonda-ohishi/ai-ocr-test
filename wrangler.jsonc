@@ -31,7 +31,8 @@
 		}
 	],
 	"vars": {
-		"ENVIRONMENT": "development"
+		"ENVIRONMENT": "development",
+		"VAPID_PUBLIC_KEY": "BHsx-r_kwhf_fSpr5tVLjKSbnaPDpEMhoC0eDUtG8Yacd3ecH1TeskjqNpZnef50TW1pUqXpkKbumm8NDZ0C2sQ"
 	},
 	"observability": {
 		"enabled": true

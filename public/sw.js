@@ -122,10 +122,12 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(notificationData.title, {
       body: notificationData.body,
       icon: notificationData.icon,
+      badge: notificationData.icon,
       data: notificationData.data,
       vibrate: [200, 100, 200],
       tag: notificationData.data.jobId || 'default',
       requireInteraction: notificationData.data.action === 'error',
+      silent: false,
     })
   );
 });

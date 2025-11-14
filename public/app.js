@@ -1001,6 +1001,7 @@ class App {
           vibrate: [200, 100, 200],
           tag: 'test-notification',
           requireInteraction: false,
+          silent: false,
           data: {
             action: 'test',
             url: '/'

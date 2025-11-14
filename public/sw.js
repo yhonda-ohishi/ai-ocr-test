@@ -1,12 +1,10 @@
 // Service Worker for AI OCR Processor PWA
 
-const CACHE_NAME = 'ai-ocr-v2';
+const CACHE_NAME = 'ai-ocr-v3';
 const STATIC_CACHE_URLS = [
   '/',
   '/index.html',
-  '/manifest.json',
-  '/icon-192x192.png',
-  '/icon-512x512.png',
+  '/app.js',
 ];
 
 // Install event - cache static assets

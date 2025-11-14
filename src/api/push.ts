@@ -107,7 +107,7 @@ push.post('/test', async (c) => {
     await pushService.sendToUser(userId, {
       title: title || 'テスト通知',
       body: message || 'これはテスト通知です',
-      icon: '/icon-192x192.png',
+      icon: '/icon.svg',
       data: {
         action: 'test',
       },

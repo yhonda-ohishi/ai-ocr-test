@@ -436,6 +436,7 @@
           <button data-view="jobs" disabled>ジョブ一覧</button>
           <button data-view="create" disabled>新規作成</button>
           <button data-view="logs" disabled>ログ</button>
+          <button data-view="notifications" disabled>通知</button>
         </nav>
       </div>
     </header>
@@ -543,6 +544,33 @@
         <button id="loadLogsBtn" class="btn">ログを読み込む</button>
         <div id="logsStatus"></div>
         <div id="logsList"></div>
+      </div>
+
+      <!-- Notifications View -->
+      <div id="notifications-view" class="content view">
+        <h2>通知設定</h2>
+        <div id="notificationStatus" class="status info" style="margin-bottom: 20px;">
+          通知の状態を確認中...
+        </div>
+
+        <div id="notificationControls">
+          <button id="enableNotificationsBtn" class="btn btn-secondary" style="margin-right: 10px;">
+            通知を有効にする
+          </button>
+          <button id="testNotificationBtn" class="btn" disabled>
+            テスト通知を送信
+          </button>
+        </div>
+
+        <div id="notificationInfo" style="margin-top: 20px; padding: 15px; background: #f5f5f5; border-radius: 4px;">
+          <h3 style="margin-top: 0;">通知について</h3>
+          <ul style="margin: 10px 0; padding-left: 20px;">
+            <li>ジョブの開始時に通知を受け取ります</li>
+            <li>処理の進行状況を5ファイルごとに通知します</li>
+            <li>ジョブ完了時に結果を通知します</li>
+            <li>エラー発生時に即座に通知します</li>
+          </ul>
+        </div>
       </div>
     </div>
 

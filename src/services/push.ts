@@ -193,8 +193,7 @@ export class PushService {
     await this.sendToUser(userId, {
       title: '処理を開始しました',
       body: `${filesCount}ファイルの処理を開始しました`,
-      icon: '/icon-192x192.png',
-      badge: '/badge-72x72.png',
+      icon: '/icon.svg',
       data: {
         jobId,
         url: `/jobs/${jobId}`,
@@ -218,8 +217,7 @@ export class PushService {
       body: currentFile
         ? `${processed}/${total} ${currentFile}を処理中...`
         : `${processed}/${total} ファイルの処理が完了`,
-      icon: '/icon-192x192.png',
-      badge: '/badge-72x72.png',
+      icon: '/icon.svg',
       data: {
         jobId,
         url: `/jobs/${jobId}`,
@@ -243,8 +241,7 @@ export class PushService {
       body: hasErrors
         ? `成功: ${successCount}件、エラー: ${errorCount}件`
         : `${successCount}件のファイルを処理しました`,
-      icon: '/icon-192x192.png',
-      badge: '/badge-72x72.png',
+      icon: '/icon.svg',
       data: {
         jobId,
         url: `/jobs/${jobId}`,
@@ -260,8 +257,7 @@ export class PushService {
     await this.sendToUser(userId, {
       title: 'エラーが発生しました',
       body: error,
-      icon: '/icon-192x192.png',
-      badge: '/badge-72x72.png',
+      icon: '/icon.svg',
       data: {
         jobId,
         url: `/jobs/${jobId}`,

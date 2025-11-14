@@ -201,6 +201,8 @@ class App {
     // Load data for the view
     if (viewName === 'jobs') {
       this.loadJobs();
+    } else if (viewName === 'notifications') {
+      this.checkNotificationStatus();
     }
   }
 
@@ -224,6 +226,15 @@ class App {
     // Picker button
     document.getElementById('pickFolderBtn').addEventListener('click', () => {
       this.openPicker('folderId');
+    });
+
+    // Notification buttons
+    document.getElementById('enableNotificationsBtn').addEventListener('click', () => {
+      this.enableNotifications();
+    });
+
+    document.getElementById('testNotificationBtn').addEventListener('click', () => {
+      this.sendTestNotification();
     });
 
     // Load saved folder on page load
@@ -865,6 +876,159 @@ class App {
         }
       });
     });
+  }
+
+  // ========== Notification Methods ==========
+
+  async checkNotificationStatus() {
+    const statusDiv = document.getElementById('notificationStatus');
+    const enableBtn = document.getElementById('enableNotificationsBtn');
+    const testBtn = document.getElementById('testNotificationBtn');
+
+    if (!('Notification' in window)) {
+      statusDiv.className = 'status error';
+      statusDiv.textContent = 'このブラウザは通知をサポートしていません';
+      enableBtn.disabled = true;
+      testBtn.disabled = true;
+      return;
+    }
+
+    if (!('serviceWorker' in navigator)) {
+      statusDiv.className = 'status error';
+      statusDiv.textContent = 'Service Workerがサポートされていません';
+      enableBtn.disabled = true;
+      testBtn.disabled = true;
+      return;
+    }
+
+    const permission = Notification.permission;
+    if (permission === 'granted') {
+      statusDiv.className = 'status success';
+      statusDiv.textContent = '通知が有効です。ジョブの開始・完了時に通知を受け取ります。';
+      enableBtn.textContent = '通知は有効です';
+      enableBtn.disabled = true;
+      testBtn.disabled = false;
+    } else if (permission === 'denied') {
+      statusDiv.className = 'status error';
+      statusDiv.textContent = '通知が拒否されています。ブラウザの設定から許可してください。';
+      enableBtn.disabled = true;
+      testBtn.disabled = true;
+    } else {
+      statusDiv.className = 'status warning';
+      statusDiv.textContent = '通知を有効にして、ジョブの状態をリアルタイムで受け取りましょう。';
+      enableBtn.disabled = false;
+      testBtn.disabled = true;
+    }
+  }
+
+  async enableNotifications() {
+    const statusDiv = document.getElementById('notificationStatus');
+    const enableBtn = document.getElementById('enableNotificationsBtn');
+    const testBtn = document.getElementById('testNotificationBtn');
+
+    try {
+      // Request notification permission
+      const permission = await Notification.requestPermission();
+
+      if (permission === 'granted') {
+        statusDiv.className = 'status info';
+        statusDiv.textContent = 'Push通知を登録中...';
+
+        // Get VAPID public key
+        const vapidResponse = await fetch(`${this.apiBase}/push/vapid-public-key`, {
+          credentials: 'include'
+        });
+        if (!vapidResponse.ok) {
+          throw new Error('VAPID公開鍵の取得に失敗しました');
+        }
+        const { publicKey } = await vapidResponse.json();
+
+        // Register push subscription
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: this.urlBase64ToUint8Array(publicKey)
+        });
+
+        // Send subscription to server
+        const subscribeResponse = await fetch(`${this.apiBase}/push/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            userId: this.userId,
+            subscription: subscription.toJSON()
+          })
+        });
+
+        if (!subscribeResponse.ok) {
+          throw new Error('サーバーへの登録に失敗しました');
+        }
+
+        statusDiv.className = 'status success';
+        statusDiv.textContent = '通知が有効になりました！ジョブの開始・完了時に通知を受け取ります。';
+        enableBtn.textContent = '通知は有効です';
+        enableBtn.disabled = true;
+        testBtn.disabled = false;
+      } else {
+        statusDiv.className = 'status error';
+        statusDiv.textContent = '通知が拒否されました';
+      }
+    } catch (error) {
+      console.error('Failed to enable notifications:', error);
+      statusDiv.className = 'status error';
+      statusDiv.textContent = `通知の有効化に失敗しました: ${error.message}`;
+    }
+  }
+
+  async sendTestNotification() {
+    const statusDiv = document.getElementById('notificationStatus');
+    const testBtn = document.getElementById('testNotificationBtn');
+
+    try {
+      testBtn.disabled = true;
+      statusDiv.className = 'status info';
+      statusDiv.textContent = 'テスト通知を送信中...';
+
+      const response = await fetch(`${this.apiBase}/push/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          userId: this.userId,
+          title: 'AI OCR Processor テスト通知',
+          message: 'これはテスト通知です。通知が正常に動作しています。'
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('通知の送信に失敗しました');
+      }
+
+      statusDiv.className = 'status success';
+      statusDiv.textContent = 'テスト通知を送信しました！数秒以内に通知が表示されます。';
+    } catch (error) {
+      console.error('Failed to send test notification:', error);
+      statusDiv.className = 'status error';
+      statusDiv.textContent = `テスト通知の送信に失敗しました: ${error.message}`;
+    } finally {
+      setTimeout(() => {
+        testBtn.disabled = false;
+      }, 2000);
+    }
+  }
+
+  urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - base64String.length % 4) % 4);
+    const base64 = (base64String + padding)
+      .replace(/\-/g, '+')
+      .replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
   }
 }
 

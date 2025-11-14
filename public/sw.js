@@ -99,8 +99,7 @@ self.addEventListener('push', (event) => {
   let notificationData = {
     title: 'AI OCR Processor',
     body: '新しい通知があります',
-    icon: '/icon-192x192.png',
-    badge: '/badge-72x72.png',
+    icon: '/icon.svg',
     data: {},
   };
 
@@ -112,7 +111,6 @@ self.addEventListener('push', (event) => {
         title: data.title || notificationData.title,
         body: data.body || notificationData.body,
         icon: data.icon || notificationData.icon,
-        badge: data.badge || notificationData.badge,
         data: data.data || {},
       };
     } catch (error) {
@@ -124,7 +122,6 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(notificationData.title, {
       body: notificationData.body,
       icon: notificationData.icon,
-      badge: notificationData.badge,
       data: notificationData.data,
       vibrate: [200, 100, 200],
       tag: notificationData.data.jobId || 'default',

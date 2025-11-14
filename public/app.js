@@ -981,6 +981,30 @@ class App {
     }
   }
 
+
+  urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - base64String.length % 4) % 4);
+    const base64 = (base64String + padding)
+      .replace(/\-/g, '+')
+      .replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+}
+
+// Initialize app when DOM is ready
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    window.app = new App();
+  });
+} else {
+  window.app = new App();
+}
+
   async sendTestNotification() {
     const statusDiv = document.getElementById('notificationStatus');
     const testBtn = document.getElementById('testNotificationBtn');
@@ -990,23 +1014,28 @@ class App {
       statusDiv.className = 'status info';
       statusDiv.textContent = 'テスト通知を送信中...';
 
-      const response = await fetch(`${this.apiBase}/push/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          userId: this.userId,
-          title: 'AI OCR Processor テスト通知',
-          message: 'これはテスト通知です。通知が正常に動作しています。'
-        })
-      });
+      // Use browser's Notification API directly for test
+      if ('serviceWorker' in navigator && 'Notification' in window) {
+        const registration = await navigator.serviceWorker.ready;
 
-      if (!response.ok) {
-        throw new Error('通知の送信に失敗しました');
+        await registration.showNotification('AI OCR Processor テスト通知', {
+          body: 'これはテスト通知です。通知が正常に動作しています。',
+          icon: '/icon.svg',
+          badge: '/icon.svg',
+          vibrate: [200, 100, 200],
+          tag: 'test-notification',
+          requireInteraction: false,
+          data: {
+            action: 'test',
+            url: '/'
+          }
+        });
+
+        statusDiv.className = 'status success';
+        statusDiv.textContent = 'テスト通知を送信しました！通知が表示されているはずです。';
+      } else {
+        throw new Error('Service Workerまたは通知APIが利用できません');
       }
-
-      statusDiv.className = 'status success';
-      statusDiv.textContent = 'テスト通知を送信しました！数秒以内に通知が表示されます。';
     } catch (error) {
       console.error('Failed to send test notification:', error);
       statusDiv.className = 'status error';

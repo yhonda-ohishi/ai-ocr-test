@@ -1,15 +1,45 @@
 {
-	"name": "ai-ocr-test",
-	"version": "0.0.0",
+	"name": "ai-ocr-processor",
+	"version": "1.0.0",
+	"description": "AI OCR Processing System with Cloudflare Workers, Durable Objects, and Google Gemini",
+	"main": "src/index.ts",
 	"private": true,
 	"scripts": {
-		"deploy": "wrangler deploy",
 		"dev": "wrangler dev",
+		"deploy": "wrangler deploy",
 		"start": "wrangler dev",
-		"cf-typegen": "wrangler types"
+		"cf-typegen": "wrangler types",
+		"d1:create": "wrangler d1 create ai-ocr-db",
+		"d1:migrate": "wrangler d1 execute ai-ocr-db --local --file=./schema.sql",
+		"d1:migrate:remote": "wrangler d1 execute ai-ocr-db --remote --file=./schema.sql",
+		"d1:list": "wrangler d1 list",
+		"d1:query": "wrangler d1 execute ai-ocr-db --command",
+		"secrets:list": "wrangler secret list",
+		"tail": "wrangler tail",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"test:health": "curl http://localhost:8787/api/health",
+		"test:coverage": "vitest run --coverage"
 	},
+	"keywords": [
+		"cloudflare",
+		"workers",
+		"durable-objects",
+		"d1",
+		"gemini",
+		"ocr",
+		"google-drive"
+	],
+	"author": "",
+	"license": "MIT",
 	"devDependencies": {
+		"@cloudflare/workers-types": "^4.20241127.0",
+		"@vitest/coverage-v8": "^2.0.0",
 		"typescript": "^5.5.2",
+		"vitest": "^2.0.0",
 		"wrangler": "^4.48.0"
+	},
+	"dependencies": {
+		"hono": "^4.6.14"
 	}
 }

@@ -4,13 +4,13 @@
  */
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "ai-ocr-test",
+	"name": "ai-ocr-processor",
 	"main": "src/index.ts",
 	"compatibility_date": "2025-11-13",
 	"migrations": [
 		{
 			"new_sqlite_classes": [
-				"MyDurableObject"
+				"JobManager"
 			],
 			"tag": "v1"
 		}
@@ -18,13 +18,31 @@
 	"durable_objects": {
 		"bindings": [
 			{
-				"class_name": "MyDurableObject",
-				"name": "MY_DURABLE_OBJECT"
+				"class_name": "JobManager",
+				"name": "JOB_MANAGER"
 			}
 		]
 	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "ai-ocr-db",
+			"database_id": ""
+		}
+	],
+	"vars": {
+		"ENVIRONMENT": "development"
+	},
 	"observability": {
 		"enabled": true
+	},
+	"assets": {
+		"directory": "./public/"
+	},
+	"triggers": {
+		"crons": [
+			"0 2 * * *"
+		]
 	}
 	/**
 	 * Smart Placement

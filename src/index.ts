@@ -1,64 +1,122 @@
-import { DurableObject } from "cloudflare:workers";
+import { Hono } from 'hono';
+import { Logger } from './utils/logger';
+import { EnvValidator } from './utils/env-validator';
+import { cors, securityHeaders, rateLimit } from './middleware/security';
+import { errorHandler, notFoundHandler } from './middleware/error-handler';
+import jobs from './api/jobs';
+import gemini from './api/gemini';
+import auth from './api/auth';
+import drive from './api/drive';
+import process from './api/process';
+import push from './api/push';
 
-/**
- * Welcome to Cloudflare Workers! This is your first Durable Objects application.
- *
- * - Run `npm run dev` in your terminal to start a development server
- * - Open a browser tab at http://localhost:8787/ to see your Durable Object in action
- * - Run `npm run deploy` to publish your application
- *
- * Bind resources to your worker in `wrangler.jsonc`. After adding bindings, a type definition for the
- * `Env` object can be regenerated with `npm run cf-typegen`.
- *
- * Learn more at https://developers.cloudflare.com/durable-objects
- */
+// Export JobManager Durable Object
+export { JobManager } from './durable-objects/JobManager';
 
-/** A Durable Object's behavior is defined in an exported Javascript class */
-export class MyDurableObject extends DurableObject<Env> {
-	/**
-	 * The constructor is invoked once upon creation of the Durable Object, i.e. the first call to
-	 * 	`DurableObjectStub::get` for a given identifier (no-op constructors can be omitted)
-	 *
-	 * @param ctx - The interface for interacting with Durable Object state
-	 * @param env - The interface to reference bindings declared in wrangler.jsonc
-	 */
-	constructor(ctx: DurableObjectState, env: Env) {
-		super(ctx, env);
-	}
+const app = new Hono<{ Bindings: Env }>();
 
-	/**
-	 * The Durable Object exposes an RPC method sayHello which will be invoked when when a Durable
-	 *  Object instance receives a request from a Worker via the same method invocation on the stub
-	 *
-	 * @param name - The name provided to a Durable Object instance from a Worker
-	 * @returns The greeting to be sent back to the Worker
-	 */
-	async sayHello(name: string): Promise<string> {
-		return `Hello, ${name}!`;
-	}
-}
+// Apply global middleware
+app.use('*', cors());
+app.use('*', securityHeaders());
+app.use('/api/*', rateLimit(100, 60000)); // 100 requests per minute
+
+// Error handlers
+app.onError(errorHandler);
+app.notFound(notFoundHandler);
+
+// Health check endpoint
+app.get('/', (c) => {
+  return c.json({
+    name: 'AI OCR Processor',
+    version: '1.0.0',
+    status: 'running',
+    environment: c.env.ENVIRONMENT,
+  });
+});
+
+app.get('/api/health', (c) => {
+  return c.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Detailed health check with environment validation
+app.get('/api/health/detailed', (c) => {
+  const validation = EnvValidator.validate(c.env);
+
+  return c.json({
+    status: validation.valid ? 'healthy' : 'degraded',
+    timestamp: new Date().toISOString(),
+    environment: c.env.ENVIRONMENT,
+    validation: {
+      valid: validation.valid,
+      missing: validation.missing,
+      warnings: validation.warnings,
+    },
+    services: {
+      database: !!c.env.DB,
+      durableObjects: !!c.env.JOB_MANAGER,
+      oauth: !!(c.env.GOOGLE_CLIENT_ID && c.env.GOOGLE_CLIENT_SECRET),
+      gemini: !!c.env.GOOGLE_GEMINI_API_KEY,
+      push: !!(c.env.VAPID_PUBLIC_KEY && c.env.VAPID_PRIVATE_KEY),
+    },
+  });
+});
+
+// Mount API routes
+app.route('/api/jobs', jobs);
+app.route('/api/gemini', gemini);
+app.route('/api/auth', auth);
+app.route('/api/drive', drive);
+app.route('/api/process', process);
+app.route('/api/push', push);
+
+// Logs API
+app.get('/api/logs', async (c) => {
+  const { userId, jobId, level, limit, offset } = c.req.query();
+
+  const result = await Logger.getLogs(c.env.DB, {
+    userId,
+    jobId,
+    level: level as any,
+    limit: limit ? parseInt(limit) : undefined,
+    offset: offset ? parseInt(offset) : undefined,
+  });
+
+  return c.json(result);
+});
+
+// Log cleanup endpoint (for maintenance)
+app.post('/api/logs/cleanup', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { daysToKeep } = body;
+
+    const days = daysToKeep ? parseInt(daysToKeep) : 30;
+    const deletedCount = await Logger.deleteOldLogs(c.env.DB, days);
+
+    return c.json({
+      success: true,
+      deletedCount,
+      daysKept: days,
+    });
+  } catch (error) {
+    console.error('Error cleaning up logs:', error);
+    return c.json({ error: 'Failed to cleanup logs' }, 500);
+  }
+});
+
+// Scheduled handler for automatic log cleanup
+const scheduled: ExportedHandlerScheduledHandler<Env> = async (_event, env, _ctx) => {
+  console.log('[Cron] Running scheduled log cleanup');
+
+  try {
+    const deletedCount = await Logger.deleteOldLogs(env.DB, 30);
+    console.log(`[Cron] Deleted ${deletedCount} old log entries`);
+  } catch (error) {
+    console.error('[Cron] Log cleanup failed:', error);
+  }
+};
 
 export default {
-	/**
-	 * This is the standard fetch handler for a Cloudflare Worker
-	 *
-	 * @param request - The request submitted to the Worker from the client
-	 * @param env - The interface to reference bindings declared in wrangler.jsonc
-	 * @param ctx - The execution context of the Worker
-	 * @returns The response to be sent back to the client
-	 */
-	async fetch(request, env, ctx): Promise<Response> {
-		// Create a stub to open a communication channel with the Durable Object
-		// instance named "foo".
-		//
-		// Requests from all Workers to the Durable Object instance named "foo"
-		// will go to a single remote Durable Object instance.
-		const stub = env.MY_DURABLE_OBJECT.getByName("foo");
-
-		// Call the `sayHello()` RPC method on the stub to invoke the method on
-		// the remote Durable Object instance.
-		const greeting = await stub.sayHello("world");
-
-		return new Response(greeting);
-	},
-} satisfies ExportedHandler<Env>;
+  fetch: app.fetch,
+  scheduled,
+};

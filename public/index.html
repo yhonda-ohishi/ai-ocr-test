@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Google DriveのPDF・画像をGemini AIで処理するOCRシステム" />
+    <meta name="theme-color" content="#4285f4" />
+    <title>AI OCR Processor</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="/manifest.json" />
+
+    <!-- Icons -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192x192.png" />
+    <link rel="apple-touch-icon" href="/icon-192x192.png" />
+
+    <!-- Styles -->
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
+          Arial, sans-serif;
+        line-height: 1.6;
+        color: #333;
+        background: #f5f5f5;
+      }
+
+      .container {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 20px;
+      }
+
+      header {
+        background: #4285f4;
+        color: white;
+        padding: 20px 0;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      }
+
+      header h1 {
+        text-align: center;
+        font-size: 24px;
+      }
+
+      .nav {
+        display: flex;
+        justify-content: center;
+        gap: 20px;
+        margin-top: 15px;
+      }
+
+      .nav button {
+        background: rgba(255, 255, 255, 0.2);
+        color: white;
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        padding: 8px 16px;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: background 0.3s;
+      }
+
+      .nav button:hover {
+        background: rgba(255, 255, 255, 0.3);
+      }
+
+      .nav button.active {
+        background: rgba(255, 255, 255, 0.4);
+      }
+
+      .content {
+        background: white;
+        margin-top: 20px;
+        padding: 30px;
+        border-radius: 8px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      }
+
+      .view {
+        display: none;
+      }
+
+      .view.active {
+        display: block;
+      }
+
+      .btn {
+        background: #4285f4;
+        color: white;
+        border: none;
+        padding: 12px 24px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 16px;
+        transition: background 0.3s;
+      }
+
+      .btn:hover {
+        background: #3367d6;
+      }
+
+      .btn:disabled {
+        background: #ccc;
+        cursor: not-allowed;
+      }
+
+      .btn-secondary {
+        background: #34a853;
+      }
+
+      .btn-secondary:hover {
+        background: #2d8e47;
+      }
+
+      .status {
+        padding: 10px;
+        margin: 10px 0;
+        border-radius: 4px;
+      }
+
+      .status.info {
+        background: #e3f2fd;
+        color: #1976d2;
+      }
+
+      .status.success {
+        background: #e8f5e9;
+        color: #388e3c;
+      }
+
+      .status.error {
+        background: #ffebee;
+        color: #d32f2f;
+      }
+
+      .status.warning {
+        background: #fff3e0;
+        color: #f57c00;
+      }
+
+      .job-list {
+        list-style: none;
+      }
+
+      .job-item {
+        padding: 15px;
+        border: 1px solid #e0e0e0;
+        border-radius: 4px;
+        margin-bottom: 10px;
+        cursor: pointer;
+        transition: background 0.3s;
+      }
+
+      .job-item:hover {
+        background: #f5f5f5;
+      }
+
+      .job-status {
+        display: inline-block;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+
+      .job-status.pending {
+        background: #fff3e0;
+        color: #f57c00;
+      }
+
+      .job-status.processing {
+        background: #e3f2fd;
+        color: #1976d2;
+      }
+
+      .job-status.completed {
+        background: #e8f5e9;
+        color: #388e3c;
+      }
+
+      .job-status.failed {
+        background: #ffebee;
+        color: #d32f2f;
+      }
+
+      .progress-bar {
+        width: 100%;
+        height: 8px;
+        background: #e0e0e0;
+        border-radius: 4px;
+        overflow: hidden;
+        margin: 10px 0;
+      }
+
+      .progress-fill {
+        height: 100%;
+        background: #4285f4;
+        transition: width 0.3s;
+      }
+
+      .form-group {
+        margin-bottom: 20px;
+      }
+
+      .form-group label {
+        display: block;
+        margin-bottom: 8px;
+        font-weight: 600;
+      }
+
+      .form-group input,
+      .form-group select {
+        width: 100%;
+        padding: 10px;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        font-size: 16px;
+      }
+
+      .loader {
+        border: 4px solid #f3f3f3;
+        border-top: 4px solid #4285f4;
+        border-radius: 50%;
+        width: 40px;
+        height: 40px;
+        animation: spin 1s linear infinite;
+        margin: 20px auto;
+      }
+
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      #userInfo {
+        text-align: center;
+        padding: 10px;
+      }
+
+      #userInfo img {
+        border-radius: 50%;
+        width: 40px;
+        height: 40px;
+        vertical-align: middle;
+        margin-right: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="container">
+        <h1>AI OCR Processor</h1>
+        <div id="userInfo" class="hidden"></div>
+        <nav class="nav">
+          <button data-view="login" class="active">ログイン</button>
+          <button data-view="jobs" disabled>ジョブ一覧</button>
+          <button data-view="create" disabled>新規作成</button>
+          <button data-view="logs" disabled>ログ</button>
+        </nav>
+      </div>
+    </header>
+
+    <div class="container">
+      <!-- Login View -->
+      <div id="login-view" class="content view active">
+        <h2>Google アカウントでログイン</h2>
+        <p>Google Driveのファイルを処理するには、Googleアカウントでログインしてください。</p>
+        <button id="loginBtn" class="btn btn-secondary" style="margin-top: 20px">
+          Google でログイン
+        </button>
+      </div>
+
+      <!-- Jobs List View -->
+      <div id="jobs-view" class="content view">
+        <h2>ジョブ一覧</h2>
+        <div id="jobsStatus"></div>
+        <ul id="jobsList" class="job-list"></ul>
+      </div>
+
+      <!-- Create Job View -->
+      <div id="create-view" class="content view">
+        <h2>新規ジョブ作成</h2>
+        <form id="createJobForm">
+          <div class="form-group">
+            <label>Geminiモデル選択</label>
+            <select id="modelSelect">
+              <option value="">読み込み中...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>Google Drive フォルダID</label>
+            <input
+              type="text"
+              id="folderId"
+              placeholder="フォルダIDを入力"
+              required
+            />
+            <small>処理結果を保存するフォルダのIDを入力してください</small>
+          </div>
+
+          <div class="form-group">
+            <label>処理するファイルID（カンマ区切り）</label>
+            <input
+              type="text"
+              id="fileIds"
+              placeholder="fileId1,fileId2,fileId3"
+              required
+            />
+            <small>処理したいファイルのIDをカンマ区切りで入力してください</small>
+          </div>
+
+          <button type="submit" class="btn">ジョブを作成</button>
+        </form>
+        <div id="createStatus"></div>
+      </div>
+
+      <!-- Logs View -->
+      <div id="logs-view" class="content view">
+        <h2>ログ</h2>
+        <div class="form-group">
+          <label>レベル</label>
+          <select id="logLevel">
+            <option value="">すべて</option>
+            <option value="info">Info</option>
+            <option value="warn">Warning</option>
+            <option value="error">Error</option>
+            <option value="debug">Debug</option>
+          </select>
+        </div>
+        <button id="loadLogsBtn" class="btn">ログを読み込む</button>
+        <div id="logsStatus"></div>
+        <div id="logsList"></div>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

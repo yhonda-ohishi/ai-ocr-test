@@ -8,6 +8,7 @@ class App {
     this.currentView = 'login';
     this.pickerApiLoaded = false;
     this.textCache = new Map(); // Cache for fetched text content
+    this.deferredInstallPrompt = null; // PWA install prompt
     this.init();
   }
 
@@ -41,6 +42,9 @@ class App {
       }
     }
 
+    // Setup PWA install prompt
+    this.setupPWAInstall();
+
     // Setup event listeners
     this.setupNavigation();
     this.setupForms();
@@ -50,6 +54,76 @@ class App {
 
     // Load Gemini models
     await this.loadModels();
+  }
+
+  setupPWAInstall() {
+    // Capture the install prompt event
+    window.addEventListener('beforeinstallprompt', (e) => {
+      console.log('PWA install prompt available');
+      // Prevent the mini-infobar from appearing
+      e.preventDefault();
+      // Save the event so it can be triggered later
+      this.deferredInstallPrompt = e;
+      // Show install button
+      this.showInstallButton();
+    });
+
+    // Check if already installed
+    window.addEventListener('appinstalled', () => {
+      console.log('PWA installed successfully');
+      this.deferredInstallPrompt = null;
+      this.hideInstallButton();
+    });
+  }
+
+  showInstallButton() {
+    const installBtn = document.createElement('button');
+    installBtn.id = 'pwa-install-btn';
+    installBtn.textContent = 'アプリをインストール';
+    installBtn.style.cssText = `
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #4285f4;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 24px;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+      z-index: 9999;
+      transition: transform 0.2s;
+    `;
+    installBtn.onmouseover = () => installBtn.style.transform = 'scale(1.05)';
+    installBtn.onmouseout = () => installBtn.style.transform = 'scale(1)';
+    installBtn.onclick = () => this.installPWA();
+    document.body.appendChild(installBtn);
+  }
+
+  hideInstallButton() {
+    const installBtn = document.getElementById('pwa-install-btn');
+    if (installBtn) {
+      installBtn.remove();
+    }
+  }
+
+  async installPWA() {
+    if (!this.deferredInstallPrompt) {
+      return;
+    }
+
+    // Show the install prompt
+    this.deferredInstallPrompt.prompt();
+
+    // Wait for the user's response
+    const { outcome } = await this.deferredInstallPrompt.userChoice;
+    console.log(`PWA install outcome: ${outcome}`);
+
+    // Clear the saved prompt
+    this.deferredInstallPrompt = null;
+    this.hideInstallButton();
   }
 
   showUpdateNotification() {

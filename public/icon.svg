@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="115" fill="#4285f4"/>
+  <g fill="#ffffff">
+    <!-- Document icon -->
+    <path d="M160 120h192c13 0 24 11 24 24v224c0 13-11 24-24 24H160c-13 0-24-11-24-24V144c0-13 11-24 24-24z" opacity="0.9"/>
+    <path d="M160 120h144l48 48v200c0 13-11 24-24 24H160c-13 0-24-11-24-24V144c0-13 11-24 24-24z" fill="#4285f4"/>
+
+    <!-- Text lines -->
+    <rect x="176" y="200" width="160" height="12" rx="6" fill="#ffffff"/>
+    <rect x="176" y="232" width="140" height="12" rx="6" fill="#ffffff"/>
+    <rect x="176" y="264" width="120" height="12" rx="6" fill="#ffffff"/>
+    <rect x="176" y="296" width="100" height="12" rx="6" fill="#ffffff"/>
+
+    <!-- AI sparkle -->
+    <circle cx="380" cy="140" r="32" fill="#34a853"/>
+    <path d="M380 120 L384 132 L396 136 L384 140 L380 152 L376 140 L364 136 L376 132 Z" fill="#ffffff"/>
+  </g>
+</svg>

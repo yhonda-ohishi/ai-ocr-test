@@ -994,6 +994,9 @@ class App {
       if ('serviceWorker' in navigator && 'Notification' in window) {
         const registration = await navigator.serviceWorker.ready;
 
+        // Play notification sound using Audio API
+        this.playNotificationSound();
+
         await registration.showNotification('AI OCR Processor テスト通知', {
           body: 'これはテスト通知です。通知が正常に動作しています。',
           icon: '/icon.svg',
@@ -1021,6 +1024,29 @@ class App {
       setTimeout(() => {
         testBtn.disabled = false;
       }, 2000);
+    }
+  }
+
+  playNotificationSound() {
+    try {
+      // Create a simple notification beep using Web Audio API
+      const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const oscillator = audioContext.createOscillator();
+      const gainNode = audioContext.createGain();
+
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+
+      oscillator.frequency.value = 800; // 800Hz tone
+      oscillator.type = 'sine';
+
+      gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+
+      oscillator.start(audioContext.currentTime);
+      oscillator.stop(audioContext.currentTime + 0.5);
+    } catch (error) {
+      console.error('Failed to play notification sound:', error);
     }
   }
 

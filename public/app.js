@@ -45,6 +45,17 @@ class App {
     // Setup PWA install prompt
     this.setupPWAInstall();
 
+    // Listen for messages from Service Worker to play sounds
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        console.log('[App] Received message from SW:', event.data);
+        if (event.data && event.data.type === 'PLAY_NOTIFICATION_SOUND') {
+          console.log('[App] Playing notification sound');
+          this.playNotificationSound();
+        }
+      });
+    }
+
     // Setup event listeners
     this.setupNavigation();
     this.setupForms();
@@ -1003,34 +1014,27 @@ class App {
     try {
       testBtn.disabled = true;
       statusDiv.className = 'status info';
-      statusDiv.textContent = 'テスト通知を送信中...';
+      statusDiv.textContent = 'サーバーからテスト通知を送信中...';
 
-      // Use browser's Notification API directly for test
-      if ('serviceWorker' in navigator && 'Notification' in window) {
-        const registration = await navigator.serviceWorker.ready;
+      // Send test push notification from server
+      const response = await fetch(`${this.apiBase}/push/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          userId: this.userId,
+          title: 'AI OCR Processor',
+          message: 'これはサーバーから送信されたテスト通知です。通知音が3秒ごとに鳴り続けます。'
+        })
+      });
 
-        // Play notification sound using Audio API
-        this.playNotificationSound();
-
-        await registration.showNotification('AI OCR Processor テスト通知', {
-          body: 'これはテスト通知です。通知が正常に動作しています。',
-          icon: '/icon.svg',
-          badge: '/icon.svg',
-          vibrate: [200, 100, 200],
-          tag: `test-notification-${Date.now()}`,
-          requireInteraction: false,
-          silent: false,
-          data: {
-            action: 'test',
-            url: '/'
-          }
-        });
-
-        statusDiv.className = 'status success';
-        statusDiv.textContent = 'テスト通知を送信しました！通知が表示されているはずです。';
-      } else {
-        throw new Error('Service Workerまたは通知APIが利用できません');
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || 'テスト通知の送信に失敗しました');
       }
+
+      statusDiv.className = 'status success';
+      statusDiv.textContent = 'テスト通知を送信しました！数秒後に通知が表示され、音が3秒ごとに鳴り続けます。';
     } catch (error) {
       console.error('Failed to send test notification:', error);
       statusDiv.className = 'status error';
@@ -1044,6 +1048,7 @@ class App {
 
   playNotificationSound() {
     try {
+      console.log('[App] playNotificationSound() called');
       // Create a simple notification beep using Web Audio API
       const audioContext = new (window.AudioContext || window.webkitAudioContext)();
       const oscillator = audioContext.createOscillator();
@@ -1060,6 +1065,7 @@ class App {
 
       oscillator.start(audioContext.currentTime);
       oscillator.stop(audioContext.currentTime + 0.5);
+      console.log('[App] Sound played successfully');
     } catch (error) {
       console.error('Failed to play notification sound:', error);
     }
@@ -1087,3 +1093,31 @@ if (document.readyState === 'loading') {
 } else {
   window.app = new App();
 }
+
+// Debug helpers - accessible from browser console
+window.testSound = () => {
+  console.log('[Console] Testing notification sound...');
+  if (window.app) {
+    window.app.playNotificationSound();
+  } else {
+    console.error('[Console] App not initialized yet');
+  }
+};
+
+window.testSoundLoop = (count = 5, interval = 3000) => {
+  console.log(`[Console] Testing sound loop: ${count} times, ${interval}ms interval`);
+  let played = 0;
+  const play = () => {
+    if (played >= count) {
+      console.log('[Console] Sound loop completed');
+      return;
+    }
+    console.log(`[Console] Playing sound ${played + 1}/${count}`);
+    window.testSound();
+    played++;
+    setTimeout(play, interval);
+  };
+  play();
+};
+
+console.log('[App] Debug helpers loaded. Use testSound() or testSoundLoop() in console.');

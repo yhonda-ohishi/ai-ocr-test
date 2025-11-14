@@ -121,7 +121,10 @@ export class PushService {
       if (!response.ok) {
         // If subscription is no longer valid, remove it
         if (response.status === 404 || response.status === 410) {
+          console.log(`Removing invalid subscription: ${subscription.endpoint}`);
           await this.unsubscribe(subscription.endpoint);
+          // Don't throw error for expired subscriptions - just log and continue
+          return;
         }
         const errorText = await response.text();
         throw new Error(`Push failed: ${response.status} ${response.statusText} - ${errorText}`);
@@ -158,14 +161,25 @@ export class PushService {
     const encodedPayload = this.base64UrlEncode(JSON.stringify(jwtPayload));
     const unsignedToken = `${encodedHeader}.${encodedPayload}`;
 
-    // Import VAPID private key as JWK format for signing
+    // Import VAPID private key with public key coordinates
     const privateKeyBytes = this.urlBase64ToUint8Array(this.vapidPrivateKey);
+    const publicKeyBytes = this.urlBase64ToUint8Array(this.vapidPublicKey);
 
-    // Convert private key bytes to JWK format
+    // Public key format: 0x04 + x (32 bytes) + y (32 bytes) = 65 bytes total
+    if (publicKeyBytes.length !== 65 || publicKeyBytes[0] !== 0x04) {
+      throw new Error('Invalid VAPID public key format');
+    }
+
+    const x = publicKeyBytes.slice(1, 33);
+    const y = publicKeyBytes.slice(33, 65);
+
+    // Create JWK for private key with public key coordinates
     const privateKeyJwk = {
       kty: 'EC',
       crv: 'P-256',
       d: this.arrayBufferToBase64Url(privateKeyBytes),
+      x: this.arrayBufferToBase64Url(x),
+      y: this.arrayBufferToBase64Url(y),
       ext: true,
     };
 
@@ -181,7 +195,7 @@ export class PushService {
     );
 
     // Sign the JWT
-    const derSignature = await crypto.subtle.sign(
+    const signature = await crypto.subtle.sign(
       {
         name: 'ECDSA',
         hash: { name: 'SHA-256' },
@@ -190,8 +204,13 @@ export class PushService {
       new TextEncoder().encode(unsignedToken)
     );
 
-    // Convert DER signature to raw R|S format for JWT
-    const rawSignature = this.derToRaw(new Uint8Array(derSignature));
+    // Cloudflare Workers returns raw format (64 bytes), not DER
+    let rawSignature: Uint8Array;
+    if (signature.byteLength === 64) {
+      rawSignature = new Uint8Array(signature);
+    } else {
+      rawSignature = this.derToRaw(new Uint8Array(signature));
+    }
 
     // Encode signature
     const encodedSignature = this.arrayBufferToBase64Url(rawSignature);
@@ -349,10 +368,11 @@ export class PushService {
 
     // Add padding to payload (at least 2 bytes)
     const paddingLength = 0;
-    const paddedPayload = new Uint8Array(2 + paddingLength + payload.length);
+    const payloadBytes = new TextEncoder().encode(payload);
+    const paddedPayload = new Uint8Array(2 + paddingLength + payloadBytes.length);
     paddedPayload[0] = (paddingLength >> 8) & 0xff;
     paddedPayload[1] = paddingLength & 0xff;
-    new TextEncoder().encodeInto(payload, paddedPayload.subarray(2 + paddingLength));
+    paddedPayload.set(payloadBytes, 2 + paddingLength);
 
     // Encrypt the payload
     const encryptedData = await crypto.subtle.encrypt(
@@ -378,8 +398,10 @@ export class PushService {
     offset += salt.length;
 
     // Record size (4 bytes, big-endian)
-    const rsView = new DataView(message.buffer, offset, 4);
-    rsView.setUint32(0, rs, false);
+    message[offset] = (rs >> 24) & 0xff;
+    message[offset + 1] = (rs >> 16) & 0xff;
+    message[offset + 2] = (rs >> 8) & 0xff;
+    message[offset + 3] = rs & 0xff;
     offset += 4;
 
     // Key ID length (1 byte)
@@ -432,7 +454,7 @@ export class PushService {
 
     const info = new Uint8Array(
       typeBuffer.length +
-      1 + // "P-256"
+      5 + // "P-256" (5 bytes)
       2 + clientPublicKey.byteLength +
       2 + serverPublicKey.length
     );
@@ -448,15 +470,15 @@ export class PushService {
     offset += 5;
 
     // Client public key with length prefix
-    const clientView = new DataView(info.buffer, offset, 2);
-    clientView.setUint16(0, clientPublicKey.byteLength, false);
+    info[offset] = (clientPublicKey.byteLength >> 8) & 0xff;
+    info[offset + 1] = clientPublicKey.byteLength & 0xff;
     offset += 2;
     info.set(new Uint8Array(clientPublicKey), offset);
     offset += clientPublicKey.byteLength;
 
     // Server public key with length prefix
-    const serverView = new DataView(info.buffer, offset, 2);
-    serverView.setUint16(0, serverPublicKey.length, false);
+    info[offset] = (serverPublicKey.length >> 8) & 0xff;
+    info[offset + 1] = serverPublicKey.length & 0xff;
     offset += 2;
     info.set(serverPublicKey, offset);
 

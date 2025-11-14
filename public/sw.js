@@ -1,6 +1,6 @@
 // Service Worker for AI OCR Processor PWA
 
-const CACHE_NAME = 'ai-ocr-v7';
+const CACHE_NAME = 'ai-ocr-v9';
 const STATIC_CACHE_URLS = [
   '/',
   '/index.html',
@@ -8,6 +8,66 @@ const STATIC_CACHE_URLS = [
   '/manifest.json',
   '/icon.svg',
 ];
+
+// Track active notifications and their sound intervals
+const notificationSoundIntervals = new Map();
+
+// Helper function to play notification sound repeatedly
+async function startNotificationSound(notificationTag) {
+  console.log('[SW] Starting continuous sound for:', notificationTag);
+
+  // Mark as active
+  notificationSoundIntervals.set(notificationTag, true);
+
+  // Recursive function to keep playing sound
+  const playLoop = async () => {
+    // Check if we should still be playing
+    if (!notificationSoundIntervals.has(notificationTag)) {
+      console.log('[SW] Stopping sound loop for:', notificationTag);
+      return;
+    }
+
+    console.log('[SW] Playing sound for:', notificationTag);
+    await broadcastSoundPlay();
+
+    // Schedule next play after 3 seconds
+    setTimeout(playLoop, 3000);
+  };
+
+  // Start the loop
+  playLoop();
+}
+
+// Broadcast sound play message to all clients
+async function broadcastSoundPlay() {
+  try {
+    const allClients = await self.clients.matchAll({
+      includeUncontrolled: true,
+      type: 'window'
+    });
+
+    console.log('[SW] Broadcasting sound to', allClients.length, 'clients');
+
+    if (allClients.length === 0) {
+      console.warn('[SW] No clients found to play sound');
+    }
+
+    for (const client of allClients) {
+      client.postMessage({
+        type: 'PLAY_NOTIFICATION_SOUND'
+      });
+    }
+  } catch (error) {
+    console.error('[SW] Failed to broadcast sound:', error);
+  }
+}
+
+// Helper function to stop notification sound
+function stopNotificationSound(notificationTag) {
+  console.log('[SW] Stopping sound for:', notificationTag);
+  // Just remove from map - the playLoop will check and stop
+  notificationSoundIntervals.delete(notificationTag);
+}
 
 // Install event - cache static assets
 self.addEventListener('install', (event) => {
@@ -118,23 +178,36 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const notificationTag = `${notificationData.data.jobId || 'default'}-${Date.now()}`;
+
   event.waitUntil(
-    self.registration.showNotification(notificationData.title, {
-      body: notificationData.body,
-      icon: notificationData.icon,
-      badge: notificationData.icon,
-      data: notificationData.data,
-      vibrate: [200, 100, 200],
-      tag: `${notificationData.data.jobId || 'default'}-${Date.now()}`,
-      requireInteraction: notificationData.data.action === 'error',
-      silent: false,
-    })
+    (async () => {
+      // Show notification
+      await self.registration.showNotification(notificationData.title, {
+        body: notificationData.body,
+        icon: notificationData.icon,
+        badge: notificationData.icon,
+        data: notificationData.data,
+        tag: notificationTag,
+        requireInteraction: true,
+        silent: true, // Silent because we play sound via Web Audio API
+      });
+
+      // Start playing sound continuously via Web Audio API
+      console.log('[SW] About to start notification sound for:', notificationTag);
+      await startNotificationSound(notificationTag);
+      console.log('[SW] Notification sound started for:', notificationTag);
+    })()
   );
 });
 
 // Notification click event
 self.addEventListener('notificationclick', (event) => {
   console.log('[SW] Notification clicked:', event);
+
+  // Stop the continuous sound
+  stopNotificationSound(event.notification.tag);
+
   event.notification.close();
 
   const data = event.notification.data || {};
@@ -157,6 +230,14 @@ self.addEventListener('notificationclick', (event) => {
         }
       })
   );
+});
+
+// Notification close event
+self.addEventListener('notificationclose', (event) => {
+  console.log('[SW] Notification closed:', event);
+
+  // Stop the continuous sound
+  stopNotificationSound(event.notification.tag);
 });
 
 // Background sync event (for future use)

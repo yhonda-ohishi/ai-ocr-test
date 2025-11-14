@@ -1,6 +1,6 @@
 // Service Worker for AI OCR Processor PWA
 
-const CACHE_NAME = 'ai-ocr-v5';
+const CACHE_NAME = 'ai-ocr-v6';
 const STATIC_CACHE_URLS = [
   '/',
   '/index.html',

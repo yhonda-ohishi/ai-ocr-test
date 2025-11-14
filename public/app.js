@@ -477,7 +477,14 @@ class App {
       const vapidResponse = await fetch(`${this.apiBase}/push/vapid-public-key`);
       const { publicKey } = await vapidResponse.json();
 
-      // Subscribe to push
+      // Check for existing subscription
+      const existingSubscription = await registration.pushManager.getSubscription();
+      if (existingSubscription) {
+        console.log('Unsubscribing from old subscription');
+        await existingSubscription.unsubscribe();
+      }
+
+      // Subscribe to push with new key
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: this.urlBase64ToUint8Array(publicKey),
@@ -945,6 +952,14 @@ class App {
 
         // Register push subscription
         const registration = await navigator.serviceWorker.ready;
+
+        // Check for existing subscription and unsubscribe
+        const existingSubscription = await registration.pushManager.getSubscription();
+        if (existingSubscription) {
+          console.log('Unsubscribing from old subscription');
+          await existingSubscription.unsubscribe();
+        }
+
         const subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: this.urlBase64ToUint8Array(publicKey)
